@@ -116,8 +116,11 @@ Panel {
         anchors.fill: parent
         bar: root.bar
         iconComponent: Component {
+            // No size or anchors here: the bar loads this into an unsized
+            // Loader and hands a bare icon its own canvas, then measures what
+            // was painted to scale and center it. Anchoring to that Loader
+            // collapses the icon to nothing.
             BarIcon {
-                anchors.fill: parent
                 color: button.foreground
                 paused: root.paused
             }
