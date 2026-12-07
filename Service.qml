@@ -42,7 +42,12 @@ Item {
     readonly property string selectionHelper: pluginDir + "/bin/omapop-selection.py"
     readonly property string extensionsHelper: pluginDir + "/bin/omapop-extensions.py"
     readonly property string clipboardHelper: pluginDir + "/bin/omapop-clipboard.py"
-    readonly property string runnerPath: pluginDir + "/bin/omapop-runner.mjs"
+    // The real path of bin/, as the extension scan reports it. The runner's
+    // read permissions compare real paths and the plugin folder may be a
+    // symlink, so the runner is granted and started by this path. Nothing
+    // runs before the first scan, which is also what lists the extensions.
+    property string runnerDir: pluginDir + "/bin"
+    readonly property string runnerPath: runnerDir + "/omapop-runner.mjs"
     readonly property string contextHelper: pluginDir + "/bin/omapop-context.py"
     readonly property string nativeHelper: pluginDir + "/bin/omapop-native.py"
     readonly property string directoryHelper: pluginDir + "/bin/omapop-directory.py"
@@ -1826,14 +1831,14 @@ Item {
 
     function runtimeCommand(extDir, allowNetwork) {
         if (runtimeName === "deno") {
-            var argv = ["/usr/bin/deno", "run", "--quiet", "--no-prompt", "--no-remote", "--no-config", "--allow-read=" + extDir + "," + pluginDir + "/bin"]
+            var argv = ["/usr/bin/deno", "run", "--quiet", "--no-prompt", "--no-remote", "--no-config", "--allow-read=" + extDir + "," + runnerDir]
             if (allowNetwork)
                 argv.push("--allow-net")
             argv.push(runnerPath)
             return argv
         }
         if (runtimeName === "node") {
-            var nargv = ["/usr/bin/node", "--permission", "--allow-fs-read=" + extDir + "/*", "--allow-fs-read=" + pluginDir + "/bin/*"]
+            var nargv = ["/usr/bin/node", "--permission", "--allow-fs-read=" + extDir + "/*", "--allow-fs-read=" + runnerDir + "/*"]
             if (allowNetwork)
                 nargv.push("--allow-net")
             nargv.push(runnerPath)
@@ -2058,6 +2063,8 @@ Item {
             var parsed = parseJson(result.stdout, 8388608)
             if (!parsed || parsed.ok !== true || !Array.isArray(parsed.extensions))
                 return
+            if (typeof parsed.runnerDir === "string" && parsed.runnerDir.charAt(0) === "/" && parsed.runnerDir.length < 4096)
+                runnerDir = parsed.runnerDir
             var list = []
             for (var i = 0; i < parsed.extensions.length && i < 400; i++) {
                 var ext = parsed.extensions[i]

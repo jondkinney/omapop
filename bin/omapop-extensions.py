@@ -904,6 +904,12 @@ def cmd_scan(args):
     settings_path = arg_value(args, "--settings")
     user_dir = arg_value(args, "--user")
     bundled_dir = arg_value(args, "--bundled")
+    # Report real paths. The JavaScript runner's read permissions compare
+    # real paths, so a folder reached through a symlink (a development
+    # checkout, a dotfiles manager) would be granted under one name and read
+    # under another, and every JavaScript action would be refused.
+    user_dir = os.path.realpath(user_dir) if user_dir else user_dir
+    bundled_dir = os.path.realpath(bundled_dir) if bundled_dir else bundled_dir
     warnings = []
     extensions = []
     scan_dir(bundled_dir, "bundled", extensions, warnings)
@@ -962,7 +968,9 @@ def cmd_scan(args):
                 ext['trustStatus'] = 'blocked'
                 ext['platformNote'] = str(exc)[:200]
         ext["optionValues"] = settings["options"].get(ext.get("identifier", ""), {})
-    out = {"ok": True, "extensions": extensions, "settings": settings, "warnings": warnings}
+    out = {"ok": True, "extensions": extensions, "settings": settings, "warnings": warnings,
+           # The real path of this helper's folder, which also holds the runner.
+           "runnerDir": os.path.dirname(os.path.realpath(__file__))}
     sys.stdout.write(json.dumps(out, ensure_ascii=False) + "\n")
 
 

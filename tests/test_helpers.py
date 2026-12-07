@@ -456,6 +456,63 @@ class CliTests(unittest.TestCase):
         reverse = next(e for e in out["extensions"] if e["identifier"].endswith("reverse"))
         self.assertTrue(reverse["module"].endswith("Config.js"))
 
+    def scan_through_symlinks(self):
+        """Scan the way a symlinked install does: the plugin folder and the
+        user's extensions folder are both reached through a symlink."""
+        plugin_link = os.path.join(self.tmp, "plugin-link")
+        user_link = os.path.join(self.tmp, "user-link")
+        os.symlink(ROOT, plugin_link)
+        os.symlink(self.user, user_link)
+        proc = subprocess.run(
+            [sys.executable, "-I", os.path.join(plugin_link, "bin", "omapop-extensions.py"), "scan",
+             "--settings", self.settings, "--user", user_link, "--bundled", os.path.join(plugin_link, "extensions")],
+            capture_output=True, text=True, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return json.loads(proc.stdout)
+
+    def test_scan_reports_real_paths_through_a_symlinked_install(self):
+        # Node's permission model compares real paths. A path that goes
+        # through a symlink is granted under one name and read under
+        # another, so every path the runner is granted or given must be real.
+        self.run_helper("install-snippet", "--dest", self.user,
+                        stdin="#popclip\nname: Hello Snippet\nurl: https://example.com/?q=***\n")
+        out = self.scan_through_symlinks()
+        real_root = os.path.realpath(ROOT)
+        self.assertEqual(out["runnerDir"], os.path.join(real_root, "bin"))
+        reverse = next(e for e in out["extensions"] if e["identifier"].endswith("reverse"))
+        self.assertEqual(reverse["dir"], os.path.join(real_root, "extensions", "Reverse.popclipext"))
+        self.assertEqual(reverse["module"], os.path.join(reverse["dir"], "Config.js"))
+        hello = next(e for e in out["extensions"] if e["identifier"] == "Hello Snippet")
+        self.assertEqual(hello["dir"], os.path.join(os.path.realpath(self.user), "Hello Snippet.popclipext"))
+        self.assertEqual(hello["source"], "user")
+        self.assertEqual(reverse["source"], "bundled")
+
+    def test_service_starts_the_runner_by_the_scanned_real_path(self):
+        with open(os.path.join(ROOT, "Service.qml"), encoding="utf-8") as fh:
+            service = fh.read()
+        self.assertIn('"--allow-fs-read=" + runnerDir + "/*"', service)
+        self.assertIn('"--allow-read=" + extDir + "," + runnerDir', service)
+        self.assertNotIn('pluginDir + "/bin/*"', service)
+        self.assertNotIn('pluginDir + "/bin/omapop-runner.mjs"', service)
+
+    @unittest.skipUnless(os.path.exists("/usr/bin/node"), "needs /usr/bin/node")
+    def test_module_extension_loads_under_node_permissions_through_a_symlink(self):
+        out = self.scan_through_symlinks()
+        reverse = next(e for e in out["extensions"] if e["identifier"].endswith("reverse"))
+        # The command Service.qml's runtimeCommand() builds for Node.
+        argv = ["/usr/bin/node", "--permission",
+                "--allow-fs-read=" + reverse["dir"] + "/*",
+                "--allow-fs-read=" + out["runnerDir"] + "/*",
+                os.path.join(out["runnerDir"], "omapop-runner.mjs")]
+        request = {"mode": "populate", "extension": {"dir": reverse["dir"], "module": reverse["module"]},
+                   "action": {"path": []}, "input": {"text": "abc"}, "options": {}}
+        proc = subprocess.run(argv, input=json.dumps(request), capture_output=True, text=True,
+                              timeout=30, cwd=reverse["dir"])
+        self.assertEqual(proc.returncode, 0, proc.stderr[-400:])
+        done = [json.loads(line) for line in proc.stdout.splitlines() if line.strip()][-1]
+        self.assertTrue(done.get("done"))
+        self.assertEqual([a["title"] for a in done["actions"]][:1], ["Reverse characters"])
+
     def test_install_snippet_and_settings_roundtrip(self):
         code, out = self.run_helper("install-snippet", "--dest", self.user,
                                     stdin="#popclip\nname: Hello Snippet\nurl: https://example.com/?q=***\n")
