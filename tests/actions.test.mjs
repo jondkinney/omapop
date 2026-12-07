@@ -12,7 +12,7 @@ const source = readFileSync(path.join(root, "Actions.js"), "utf8").replace(/^\.p
 const A = {};
 new Function("A", source + `
   A.sanitizeDisplay = sanitizeDisplay; A.oneLine = oneLine; A.classMatches = classMatches; A.appAllowed = appAllowed;
-  A.checkRequirements = checkRequirements; A.applyRegex = applyRegex; A.buildUrl = buildUrl; A.urlIsOpenable = urlIsOpenable;
+  A.checkRequirements = checkRequirements; A.applyRegex = applyRegex; A.compileRegex = compileRegex; A.buildUrl = buildUrl; A.urlIsOpenable = urlIsOpenable;
   A.parseKeyCombo = parseKeyCombo; A.extensionCommandKey = extensionCommandKey; A.modifiersFromMask = modifiersFromMask; A.parseIconSpec = parseIconSpec;
   A.isEmoji = isEmoji; A.symbolGlyph = symbolGlyph; A.initials = initials; A.truncateResult = truncateResult;
   A.isTerminalClass = isTerminalClass; A.splitList = splitList; A.SEARCH_ENGINES = SEARCH_ENGINES;
@@ -93,6 +93,27 @@ test("regex narrows text and exposes groups; bad regex hides", () => {
   assert.equal(A.applyRegex({ source: "\\n", flags: "g" }, "one line").ok, false);
   assert.equal(A.applyRegex("(unclosed", "x").ok, false);
   assert.equal(A.applyRegex("", "x").ok, true);
+});
+
+test("dotAll is emulated, never passed to the engine as a flag", () => {
+  // The shell's engine throws on the `s` flag (see tests/tst_regex.qml, which
+  // runs there). Node accepts it, so check what is handed to RegExp instead.
+  const inline = A.compileRegex("(?s)^.{1,1900}$");
+  assert.equal(inline.flags.includes("s"), false);
+  assert.equal(inline.source, "^[\\s\\S]{1,1900}$");
+  assert.equal(A.applyRegex("(?s)^.{1,1900}$", "first line\nsecond line").ok, true);
+  const object = A.compileRegex({ source: "a.b", flags: "gis" });
+  assert.equal(object.flags, "i");
+  assert.equal(object.test("A\nB"), true);
+  // Literal dots stay literal: escaped, and inside a character class.
+  assert.equal(A.compileRegex("(?s)a\\.b[.x].").source, "a\\.b[.x][\\s\\S]");
+  assert.equal(A.applyRegex("(?s)^a[.]b$", "a\nb").ok, false);
+  // An escaped backslash does not escape the dot after it.
+  assert.equal(A.compileRegex("(?s)a\\\\.b").source, "a\\\\[\\s\\S]b");
+  // Without dotAll a dot still stops at a line break.
+  assert.equal(A.applyRegex("^a.b$", "a\nb").ok, false);
+  // `d` (match indices) is dropped; nothing reads the indices.
+  assert.equal(A.compileRegex({ source: "a", flags: "d" }).flags, "");
 });
 
 test("app filters map bundle ids to classes", () => {
