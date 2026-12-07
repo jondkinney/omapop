@@ -172,6 +172,22 @@ function optionByLowerId(options, id) {
     return undefined
 }
 
+// What the `s` flag does, for an engine without it: every `.` that the
+// engine would read as "any character" becomes [\s\S]. An escaped dot and a
+// dot inside a character class are literal, and stay as they are.
+function dotMatchesLineBreaks(pattern) {
+    var out = "", inClass = false, escaped = false
+    for (var k = 0; k < pattern.length; k++) {
+        var ch = pattern.charAt(k)
+        if (escaped) { out += ch; escaped = false; continue }
+        if (ch === "\\") { out += ch; escaped = true; continue }
+        if (ch === "[") { inClass = true; out += ch; continue }
+        if (ch === "]") { inClass = false; out += ch; continue }
+        out += (!inClass && ch === ".") ? "[\\s\\S]" : ch
+    }
+    return out
+}
+
 // ICU regex -> JS RegExp. Most simple patterns are compatible; unsupported
 // constructs make the action hide with a warning rather than crash.
 function compileRegex(regex) {
@@ -189,6 +205,15 @@ function compileRegex(regex) {
     }
     if (flags.indexOf("u") === -1 && /\\p\{/.test(pattern))
         flags += "u"
+    // The shell's JavaScript engine rejects the `s` flag outright ("Invalid
+    // flags supplied to RegExp constructor"), which hid every action whose
+    // pattern uses (?s). Emulate it instead of passing it on.
+    if (flags.indexOf("s") !== -1) {
+        flags = flags.replace(/s/g, "")
+        pattern = dotMatchesLineBreaks(pattern)
+    }
+    // `d` is rejected too. It only adds match indices, which nothing reads.
+    flags = flags.replace(/d/g, "")
     try {
         return new RegExp(pattern, flags.split("").filter(function (c, i, a) { return a.indexOf(c) === i }).join(""))
     } catch (e) {
