@@ -875,13 +875,17 @@ def cmd_install(args):
     container_verified = True
     try:
         catalog.verify_archive(data, entry)
-    except ValueError as exc:
-        # popclip.app re-packs archives without changing their contents (new zip
-        # metadata/compression changes the container hash only). The signed
-        # per-file review below is the authoritative check, so refuse later only
-        # if the extracted tree actually differs from the reviewed one.
-        if 'Package changed since review' not in str(exc):
+    except ValueError:
+        # A local port ships inside the plugin, so its archive must match the
+        # review byte for byte: nothing re-packs it.
+        if catalog.is_port(entry):
             raise
+        # popclip.app re-packs its archives without changing their contents (new
+        # zip timestamps change the container hash only), so that hash cannot
+        # identify a download. The signed per-file review below is the
+        # authority: the bounded extractor unpacks into a private staging
+        # folder, and anything that is not exactly the reviewed tree is refused
+        # there and removed.
         container_verified = False
     with pinned_directory(dest, create=True) as parent:
         stage_name = ".omapop-download-" + secrets.token_hex(12)

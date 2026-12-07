@@ -134,13 +134,56 @@ class CatalogTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     extensions.cmd_verify(['--package', str(package), '--id', self.entry['id'], '--digest', ext['contentSha256']])
 
-    def test_changed_bytes_at_same_url_never_reach_extractor(self):
-        changed = bytes([self.archive[0] ^ 1]) + self.archive[1:]
+    def repacked(self, files=None, stamp=(2026, 12, 1, 14, 9, 24)):
+        """The same package zipped again, as popclip.app does: new member times, so a new container hash."""
+        archive = io.BytesIO()
+        with zipfile.ZipFile(archive, 'w') as z:
+            for name, data in (files or self.files).items():
+                z.writestr(zipfile.ZipInfo('Example.popclipext/' + name, date_time=stamp), data)
+        return archive.getvalue()
+
+    def install(self, data, dest):
         with patch.object(directory.catalog, 'load_catalog', return_value=self.manifest), \
-             patch.object(directory, 'fetch', return_value=changed), \
-             patch.object(directory, 'extract_package', side_effect=AssertionError('must not extract')):
-            with self.assertRaisesRegex(ValueError, 'changed since review'):
-                directory.cmd_install(['abcd12', '--json'])
+             patch.object(directory, 'fetch', return_value=data):
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                directory.cmd_install(['abcd12', '--dest', dest, '--json'])
+            return json.loads(output.getvalue())
+
+    def test_repacked_archive_with_the_reviewed_files_installs(self):
+        repacked = self.repacked()
+        self.assertEqual(len(repacked), len(self.archive))
+        self.assertNotEqual(hashlib.sha256(repacked).hexdigest(), self.entry['sha256'])
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self.install(repacked, tmp)
+            self.assertTrue(result['approved'])
+            self.assertFalse(result['containerVerified'])
+            catalog.verify_tree(Path(result['dir']), self.entry)
+            self.assertEqual(os.listdir(tmp), ['Example.popclipext'])
+
+    def test_the_reviewed_archive_itself_reports_a_verified_container(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertTrue(self.install(self.archive, tmp)['containerVerified'])
+
+    def test_changed_content_at_same_url_is_refused_and_leaves_nothing_behind(self):
+        config = self.files['Config.json']
+        hostile = {
+            'one byte of a reviewed file changed': dict(self.files, **{'Config.json': config.replace(b'example.com', b'example.org')}),
+            'an extra file': dict(self.files, **{'extra.js': b'unreviewed'}),
+            'a reviewed file missing': {'_Signature.plist': self.files['_Signature.plist']},
+        }
+        for label, files in hostile.items():
+            with self.subTest(label), tempfile.TemporaryDirectory() as tmp:
+                with self.assertRaisesRegex(ValueError, 'differs from the reviewed version'):
+                    self.install(self.repacked(files), tmp)
+                self.assertEqual(os.listdir(tmp), [])
+
+    def test_bytes_that_are_not_an_archive_are_refused_and_leave_nothing_behind(self):
+        changed = bytes([self.archive[0] ^ 1]) + self.archive[1:]
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(ValueError, 'not a zip archive'):
+                self.install(changed, tmp)
+            self.assertEqual(os.listdir(tmp), [])
 
     def test_unknown_target_is_rejected_without_network(self):
         with patch.object(directory.catalog, 'load_catalog', return_value=self.manifest), \
