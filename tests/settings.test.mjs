@@ -60,17 +60,16 @@ test("the live widget entry takes precedence over an older scoped snapshot", () 
   assert.equal(c.configuredSettings(), stale, "legacy shells keep their direct configuration binding");
 });
 
-test("settings IPC selects the page before asking the shell to open our widget", () => {
+test("settings IPC asks the shell for the panel on its settings page", () => {
   const { c } = harness();
   const calls = [];
-  c.settingsRequested = () => calls.push("settings page");
   c.shell.summon = (id, payload) => { calls.push([id, payload]); return true; };
   assert.equal(c.openSettings(), "ok");
-  assert.deepEqual(calls, ["settings page", [manifest.id, ""]]);
+  assert.deepEqual(calls, [[manifest.id, '{"page":"settings"}']]);
   c.shell.summon = () => false;
-  assert.equal(c.openSettings(), "No Omapop widget is available.");
+  assert.equal(c.openSettings(), "The Omapop panel is not available.");
   c.shell = null;
-  assert.equal(c.openSettings(), "No Omapop widget is available.");
+  assert.equal(c.openSettings(), "The Omapop panel is not available.");
 });
 
 test("saving a preference preserves current and unknown settings", () => {

@@ -84,7 +84,16 @@ ColumnLayout {
     }
 
     onVisibleChanged: if (visible) Qt.callLater(function () { backButton.forceActiveFocus() })
-    Keys.onEscapePressed: goBack()
+    // Qt Quick leaves keyboard focus on a hidden item, so after going back
+    // this page would still see Escape first. Hidden, it passes the key on to
+    // the panel, which closes.
+    Keys.onEscapePressed: function (event) {
+        if (!visible) {
+            event.accepted = false
+            return
+        }
+        goBack()
+    }
 
     Connections {
         target: root.Window.window

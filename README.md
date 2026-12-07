@@ -125,6 +125,7 @@ as the app identity, so a terminal behind a panel does not require Shift there.
 
 If you hide the bar icon, you can still open the settings screen with
 `omarchy-shell io.github.jondkinney.omapop settings` and turn the icon back on.
+With no icon to hang from, the panel opens in the middle of the bar's edge.
 
 For scripts and dotfiles, the same preferences are available through
 `omarchy bar set`:
@@ -418,6 +419,14 @@ explicit enablement, or enable the packages individually on the new machine.
    `bin/omapop-runner.mjs` under Deno or Node and talks back over a line-based
    JSON protocol, so extension code never touches the compositor or the shell
    directly.
+5. The bar icon (`BarWidget.qml`) holds no panel of its own. A click asks the
+   shell to show Omapop's panel entry (`Panel.qml`) and says where the icon is,
+   so the card hangs from it. The shell loads the panel and hands it the
+   service. A replacement bar such as Shibumi gives the widgets it hosts no
+   service, and a panel built into the icon opened empty under one; asking the
+   shell works under every bar. `omarchy-shell shell toggle
+   io.github.jondkinney.omapop` shows and hides the same panel from a script
+   or a key binding.
 
 ## Security boundaries
 

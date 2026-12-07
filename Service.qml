@@ -2512,15 +2512,12 @@ Item {
         })
     }
 
-    signal settingsRequested()
-
+    // The panel is an entry of its own that the shell loads on request, so
+    // this works with no icon in the bar and under any bar.
     function openSettings() {
         if (!shell || typeof shell.summon !== "function")
-            return "No Omapop widget is available."
-        // Each of our widgets selects its settings page; the shell chooses
-        // which monitor to open through the public, self-scoped API.
-        settingsRequested()
-        return shell.summon(pluginId, "") ? "ok" : "No Omapop widget is available."
+            return "The Omapop panel is not available."
+        return shell.summon(pluginId, JSON.stringify({ page: "settings" })) ? "ok" : "The Omapop panel is not available."
     }
 
     // `omarchy-shell io.github.jondkinney.omapop <method>` from scripts and binds.

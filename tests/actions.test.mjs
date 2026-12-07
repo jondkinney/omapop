@@ -17,7 +17,8 @@ new Function("A", source + `
   A.isEmoji = isEmoji; A.symbolGlyph = symbolGlyph; A.initials = initials; A.truncateResult = truncateResult;
   A.isTerminalClass = isTerminalClass; A.splitList = splitList; A.SEARCH_ENGINES = SEARCH_ENGINES;
   A.excludedAppList = excludedAppList; A.runningWindowOptions = runningWindowOptions;
-  A.isEditingAction = isEditingAction; A.resolveEditable = resolveEditable; A.editingKind = editingKind;`)(A);
+  A.isEditingAction = isEditingAction; A.resolveEditable = resolveEditable; A.editingKind = editingKind;
+  A.panelRequest = panelRequest;`)(A);
 
 let passed = 0;
 function test(name, fn) {
@@ -287,6 +288,37 @@ test("runner: errors are classified", () => {
   assert.equal(r.done.error.kind, "signin");
   r = runRunner({ mode: "action", extension: baseExt, action: { javascript: "this is not js" }, input: { text: "a" } });
   assert.equal(r.done.error.kind, "error");
+});
+
+test("panelRequest: the icon's request places the card", () => {
+  const bar = { position: "top", horizontal: 26, vertical: 40 };
+  assert.deepEqual(A.panelRequest(JSON.stringify({ action: "toggle", screen: "DP-5", bar: { position: "bottom", thickness: 32 }, iconCenter: 1234.5 }), bar),
+    { action: "toggle", page: "extensions", screen: "DP-5", position: "bottom", thickness: 32, iconCenter: 1234.5 });
+  assert.deepEqual(A.panelRequest(JSON.stringify({ page: "settings" }), bar),
+    { action: "open", page: "settings", screen: "", position: "top", thickness: 26, iconCenter: -1 });
+  // An icon telling a panel that opened without one where to hang.
+  assert.deepEqual(A.panelRequest(JSON.stringify({ action: "place", screen: "DP-5", bar: { position: "top", thickness: 26 }, iconCenter: 900 }), bar),
+    { action: "place", page: "extensions", screen: "DP-5", position: "top", thickness: 26, iconCenter: 900 });
+  // A request that names no bar takes the configured edge and that edge's thickness.
+  assert.equal(A.panelRequest("{}", { position: "left", horizontal: 26, vertical: 40 }).thickness, 40);
+  assert.equal(A.panelRequest("{}", { position: "sideways", horizontal: 26, vertical: 40 }).position, "top");
+});
+
+test("panelRequest: nothing in a request is taken as given", () => {
+  const bar = { position: "top", horizontal: 26, vertical: 40 };
+  const plain = { action: "open", page: "extensions", screen: "", position: "top", thickness: 26, iconCenter: -1 };
+  for (const junk of ["", "not json", "null", "[]", "42", '"text"', "{", undefined, null])
+    assert.deepEqual(A.panelRequest(junk, bar), plain, String(junk));
+  assert.deepEqual(A.panelRequest(JSON.stringify({
+    action: "run", page: "<b>", screen: "x".repeat(65), bar: { position: "diagonal", thickness: 1e9 }, iconCenter: "12",
+  }), bar), plain);
+  for (const center of [-1, Infinity, NaN, 100001, "5", null, {}])
+    assert.equal(A.panelRequest(JSON.stringify({ iconCenter: center }), bar).iconCenter, -1, String(center));
+  for (const thickness of [-1, 513, "30", null, [30]])
+    assert.equal(A.panelRequest(JSON.stringify({ bar: { thickness } }), bar).thickness, 26, String(thickness));
+  assert.equal(A.panelRequest(JSON.stringify({ bar: { thickness: 0 } }), bar).thickness, 0, "a bar that is not shown");
+  assert.equal(A.panelRequest(JSON.stringify({ bar: [] }), bar).position, "top");
+  assert.equal(A.panelRequest("{}", null).thickness, 0);
 });
 
 test("runner: raw fetch is denied without the entitlement", () => {

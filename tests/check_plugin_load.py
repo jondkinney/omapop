@@ -23,9 +23,9 @@ def main():
     if not os.environ.get('WAYLAND_DISPLAY'):
         parser.error('Run this check in a Wayland session; the offscreen backend cannot load PanelWindow')
     plugin = args.plugin_dir.resolve()
-    names = ('Popup.qml', 'BarWidget.qml', 'Settings.qml', 'ExcludedApps.qml',
+    names = ('Popup.qml', 'Panel.qml', 'Settings.qml', 'ExcludedApps.qml',
              'ShortcutRecorder.qml', 'ConfirmationText.qml') if args.theme_colors else (
-                 'Popup.qml', 'Service.qml', 'BarWidget.qml')
+                 'Popup.qml', 'Service.qml', 'BarWidget.qml', 'Panel.qml')
     files = [str((plugin / name).as_uri()) for name in names]
     shell = Path(os.environ.get('OMARCHY_PATH', '/usr/share/omarchy')) / 'shell'
     with tempfile.TemporaryDirectory(prefix='omapop-plugin-load-') as directory:
@@ -56,7 +56,7 @@ ShellRoot {
         } else if (name === "ConfirmationText.qml") {
             expected = { foreground: fg }
         } else {
-            expected = { secondaryText: Qt.rgba(fg.r, fg.g, fg.b, 0.68 * (name === "BarWidget.qml" ? fg.a : 1)) }
+            expected = { secondaryText: Qt.rgba(fg.r, fg.g, fg.b, 0.68 * (name === "Panel.qml" ? fg.a : 1)) }
         }
         var passed = true
         for (var property in expected) {

@@ -669,3 +669,37 @@ function runningWindowOptions(windows, excluded) {
     options.sort(function (a, b) { return a.label.localeCompare(b.label) })
     return options
 }
+
+// What a request to show the panel asks for, with every field checked.
+//
+// The request arrives as JSON over the shell's summon, which any program the
+// user runs can call, so nothing in it is taken as given. `bar` is what this
+// side knows when the request does not say: the configured bar edge and the
+// bar's thickness for each orientation.
+function panelRequest(payloadJson, bar) {
+    var payload = null
+    try {
+        payload = JSON.parse(String(payloadJson || "{}"))
+    } catch (e) {}
+    if (payload === null || typeof payload !== "object" || Array.isArray(payload))
+        payload = {}
+    var edges = ["top", "bottom", "left", "right"]
+    var sent = payload.bar !== null && typeof payload.bar === "object" && !Array.isArray(payload.bar) ? payload.bar : {}
+    var known = bar || {}
+    var position = edges.indexOf(sent.position) !== -1 ? sent.position
+        : edges.indexOf(known.position) !== -1 ? known.position : "top"
+    var fallback = Number(position === "left" || position === "right" ? known.vertical : known.horizontal)
+    var thickness = typeof sent.thickness === "number" && isFinite(sent.thickness)
+        && sent.thickness >= 0 && sent.thickness <= 512 ? sent.thickness
+        : isFinite(fallback) && fallback > 0 ? fallback : 0
+    var center = payload.iconCenter
+    var action = ["toggle", "close", "place"].indexOf(payload.action) !== -1 ? payload.action : "open"
+    return {
+        action: action,
+        page: payload.page === "settings" ? "settings" : "extensions",
+        screen: typeof payload.screen === "string" && payload.screen.length <= 64 ? payload.screen : "",
+        position: position,
+        thickness: thickness,
+        iconCenter: typeof center === "number" && isFinite(center) && center >= 0 && center <= 100000 ? center : -1
+    }
+}
