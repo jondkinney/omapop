@@ -4,6 +4,9 @@ import http from 'node:http';
 import { once } from 'node:events';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { existsSync } from 'node:fs';
+// These run the HTTP APIs under Deno's network permissions, so they need it.
+if (!existsSync('/usr/bin/deno')) { console.log('skipped: needs /usr/bin/deno'); process.exit(0); }
 const bin = fileURLToPath(new URL('../bin/', import.meta.url));
 const server = http.createServer((req,res)=>{
   if(req.url==='/large') { res.write('x'.repeat(1048577)); return; }

@@ -225,6 +225,10 @@ test("misc", () => {
 const runner = path.join(root, "bin", "omapop-runner.mjs");
 const reverseDir = path.join(root, "extensions", "Reverse.popclipext");
 
+// Deno is an optional runtime: test it where it is installed.
+const hasDeno = spawnSync("/usr/bin/deno", ["--version"], { encoding: "utf8" }).status === 0;
+const runtimes = hasDeno ? ["node", "deno"] : ["node"];
+
 function runRunner(request, runtime = "node") {
   const argv = runtime === "deno"
     ? ["run", "--quiet", "--no-prompt", "--no-remote", "--allow-read=" + reverseDir + "," + path.join(root, "bin"), runner]
@@ -246,7 +250,7 @@ test("per-extension Command overrides preserve the global default", () => {
 });
 
 test("runner: secure inclusive integer sampling rejects biased values", () => {
-  for (const runtime of ["node", "deno"]) {
+  for (const runtime of runtimes) {
     const r = runRunner({ extension: baseExt, action: { javascript: `
       let calls = 0;
       Object.defineProperty(globalThis, 'crypto', {value: {getRandomValues(a) { a[0] = calls++ ? 6 : 0; return a; }}});
@@ -320,7 +324,7 @@ test("runner: oversized request is rejected", () => {
   assert.notEqual(r.status, 0);
 });
 
-if (spawnSync("/usr/bin/deno", ["--version"], { encoding: "utf8" }).status === 0) {
+if (hasDeno) {
   test("runner under deno: inline action + module", () => {
     const r = runRunner({ mode: "action", extension: baseExt, action: { javascript: "return popclip.input.text + '!'" }, input: { text: "deno" } }, "deno");
     assert.equal(r.done.result, "deno!", r.stderr);

@@ -23,7 +23,8 @@ try {
     defineExtension<Record<string, unknown>>({options:opts, actions:(input,options)=>input.text ? [{
       title: input.text, code:()=>String(options.enabled)+':'+options.prefix+input.text
     }] : []});`);
-  for(const runtime of ['node','deno']) {
+  // Deno is an optional runtime: test it where it is installed.
+  for(const runtime of ['node','deno'].filter(name=>fs.existsSync('/usr/bin/'+name))) {
     const meta=run(runtime,'plain.ts','metadata');assert(!meta.messages.some(m=>m.call));
     const action=run(runtime,'plain.ts','action');assert.equal(action.done.result,'SELECTED');assert.equal(action.messages[0].call,'copyText');
     const declaration=run(runtime,'module.ts','metadata');assert.equal(declaration.done.options[0].defaultValue,true);
