@@ -54,6 +54,14 @@ TestCase {
         verify(Actions.applyRegex({ source: "^.$", flags: "su" }, "\uD83D\uDE00").ok)
     }
 
+    function test_result_text_keeps_lines_and_counts_every_line_break() {
+        // Also in tests/actions.test.mjs. Repeated here because this
+        // engine's regular expressions differ from Node's.
+        compare(Actions.truncateResult("a\n\n\n b \n c "), "a\n\nb\nc")
+        compare(Actions.truncateResult("a\r\nb\rc\u2028d\u2029e"), "a\nb\nc\nd\ne")
+        compare(Actions.truncateResult("x".repeat(2500)).length, 2000)
+    }
+
     function test_indices_flag_is_dropped_and_unknown_flags_hide_the_action() {
         verify(Actions.applyRegex({ source: "a", flags: "d" }, "a").ok)
         var hidden = Actions.applyRegex({ source: "a", flags: "v" }, "a")

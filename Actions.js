@@ -606,7 +606,9 @@ function resolveEditable(probe, appClass, terminal, assumeEditable, terminalList
 function truncateResult(text) {
     // Keep line structure (unlike oneLine) so show-result can wrap multi-line
     // results; collapse runs of spaces/blank lines and cap the total length.
-    var lines = sanitizeDisplay(text, 4096).split("\n")
+    // Any line break is a line break: a bare carriage return or a Unicode
+    // line separator would otherwise reach the label inside a "line".
+    var lines = sanitizeDisplay(text, 4096).replace(/\r\n?|[\u2028\u2029]/g, "\n").split("\n")
     var out = []
     for (var i = 0; i < lines.length; i++) {
         var l = lines[i].replace(/[ \t]+/g, " ").trim()

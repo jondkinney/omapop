@@ -201,6 +201,10 @@ test("misc", () => {
   // Multi-line results keep their line structure; long single lines are no
   // longer hard-capped at 160 chars (the popup wraps and elides visually).
   assert.equal(A.truncateResult("a\n\n\n b \n c "), "a\n\nb\nc");
+  // Every kind of line break counts as one: Windows endings, a bare carriage
+  // return (progress output), and the Unicode line and paragraph separators.
+  assert.equal(A.truncateResult("a\r\nb\rc\u2028d\u2029e"), "a\nb\nc\nd\ne");
+  assert.equal(A.truncateResult("a\r\n\r\n\r\nb"), "a\n\nb");
   assert.equal(A.truncateResult("x".repeat(200)).length, 200);
   assert.equal(A.truncateResult("x".repeat(2500)).length, 2000);
   assert.equal(A.truncateResult("x".repeat(2500)).endsWith("…"), true);
