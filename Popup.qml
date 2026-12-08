@@ -76,9 +76,29 @@ PanelWindow {
         top: true
         left: true
     }
+    readonly property int topMargin: above ? Math.max(0, anchorY - gapToPointer - totalHeight) : Math.min(Math.max(0, screenH - totalHeight), anchorY + gapToPointer)
     margins {
         left: win.clampedLeft
-        top: win.above ? Math.max(0, win.anchorY - win.gapToPointer - win.totalHeight) : Math.min(Math.max(0, win.screenH - win.totalHeight), win.anchorY + win.gapToPointer)
+        top: win.topMargin
+    }
+
+    // Where the bar sits on its screen, which is what the compositor-side hit
+    // test is armed with. The button row is laid out on the next polish, so a
+    // bar that gains buttons while it is showing (dynamic extensions answer
+    // late) reaches its real width only after present() has reported the old
+    // one. Report every change: with a stale rectangle a click on the last
+    // button counts as a click outside the bar and dismisses it.
+    readonly property string barGeometry: [clampedLeft + cardLeft, topMargin, card.implicitWidth, card.implicitHeight].join(" ")
+    property string reportedGeometry: ""
+    function reportGeometry() {
+        reportedGeometry = barGeometry
+        geometryReady()
+    }
+    onBarGeometryChanged: if (visible) geometrySettle.restart()
+    Timer {
+        id: geometrySettle
+        interval: 30
+        onTriggered: if (win.visible && win.barGeometry !== win.reportedGeometry) win.reportGeometry()
     }
     implicitWidth: totalWidth
     implicitHeight: totalHeight
@@ -138,7 +158,7 @@ PanelWindow {
             keyCatcher.forceActiveFocus()
         Qt.callLater(function () {
             win.recomputePrimary()
-            win.geometryReady()
+            win.reportGeometry()
         })
     }
 

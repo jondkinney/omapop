@@ -19,7 +19,7 @@ const functions = [...source.matchAll(/^    function (\w+)\([^]*?^    \}/gm)]
   .filter(match => wanted.has(match[1])).map(match => match[0]).join("\n");
 const popupSource = readFileSync(new URL("../Popup.qml", import.meta.url), "utf8");
 const popupFunctions = [...popupSource.matchAll(/^    function (\w+)\([^]*?^    \}/gm)]
-  .filter(match => ["present", "dismiss"].includes(match[1])).map(match => match[0]).join("\n");
+  .filter(match => ["present", "dismiss", "reportGeometry"].includes(match[1])).map(match => match[0]).join("\n");
 // Read click state from QML so the harness cannot hide a removed property.
 const pressState = Object.fromEntries([...source.matchAll(/^    property (?:real|int) (lastPressAt|lastPressMods): (\d+)$/gm)]
   .map(match => [match[1], Number(match[2])]));
@@ -37,6 +37,7 @@ function harness(autoComplete = true) {
     Date: { now: () => now }, Qt: { callLater: fn => fn() },
     entrance: { restart() { entrances++; } },
     keyCatcher: { forceActiveFocus() {} }, recomputePrimary() {}, geometryReady() {},
+    barGeometry: "", reportedGeometry: "",
   });
   Object.defineProperty(popup, "visible", {
     get: () => visible,
