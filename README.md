@@ -192,7 +192,8 @@ they report "unknown" until restarted; terminals never report.
 | Open Link(s) | the text contains a URL, or a `spotify:`/`ftp:`-style link |
 | Reveal in Files | the whole text is one existing path |
 | Install Extension | the text is an extension snippet of at most 5000 characters |
-| Extension: replaces the selection (`after: paste-result`, `before: cut`, `requirements: [cut]`) | field editable, not a terminal |
+| Extension: reworks the selection (`after: paste-result`, or a script calling `pasteText`) | its own `requirements` and `regex` only. In an editable field the result replaces the selection; on text that cannot be edited (a web page, a viewer, a terminal) the result is copied and the bar says **Copied** |
+| Extension: cuts (`before: cut`, `after: cut`, `requirements: [cut]`) | field editable, not a terminal |
 | Extension: pastes (`after: paste`, `before: paste`, `requirements: [paste]`) | clipboard target available (editable field or terminal) |
 | Extension: `url`, `show-result`, `copy-result`, key combos | its own `requirements` and `regex` only |
 | Long press (no selection) | only buttons that need no text: Paste and extensions with `requirements: [paste]` or `[]` |
@@ -209,7 +210,9 @@ terminal window class (pastes work, replacing does not); a list of read-only
 viewers and file managers; then the **Assume unknown fields are editable**
 setting, which is off by default: text on a web page, in a mail viewer or in
 any other app that cannot report its focused field never offers Cut, Paste or
-text-replacing actions during automatic selection. An enabled long press still
+actions that cut during automatic selection. Actions that rework the selected
+text (Uppercase, Join Lines and the like) are still offered there, and copy
+their result instead of pasting it. An enabled long press still
 offers Paste with text on the clipboard when field detection is unavailable;
 a confirmed read-only field or canvas suppresses it. The price is that an
 editable field in an app that is not on the accessibility bus is otherwise
@@ -221,12 +224,12 @@ treated as read-only, so:
   the flag; for Chromium-based browsers a line with
   `--force-renderer-accessibility` in `~/.config/chromium-flags.conf` (or the
   matching `*-flags.conf`) makes it unconditional.
-- GTK and Qt apps report at once. Terminals accept Paste but never replace.
-- Turn the setting on if you prefer every action to show, with `paste-result`
-  falling back to copying when the field turns out to be read-only.
-
-When a field is not editable, `paste-result` actions that do run fall back to
-copying the result.
+- GTK and Qt apps report at once. Terminals accept Paste but never replace:
+  an action that reworks a terminal selection copies its result, since a paste
+  there would type it at the prompt.
+- Turn the setting on if you prefer results pasted straight over the selection
+  in those apps. Where the field turns out to be read-only the paste does
+  nothing, and the result is still on the clipboard.
 
 Other placement rules: the button marked `wants primary display` (Copy and
 Paste by default) is centred under the pointer; a `wants initial display`

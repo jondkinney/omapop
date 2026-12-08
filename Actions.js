@@ -549,9 +549,14 @@ function initials(name) {
 
 // ------------------------------------------------------------- context
 
-// Actions that change the selected text in place (paste the result back, cut
-// it, or drive Paste) only make sense when the selection sits in an editable
-// field. Everything else (search, copy, show a result) works on read-only text.
+// What an action does to the text under the selection:
+//
+//   "replace"  it cuts, so the selection has to sit in an editable field
+//   "result"   it puts its result back over the selection (paste-result).
+//              Offered on any text: where the field cannot be edited the
+//              result is copied instead (see resultTarget)
+//   "paste"    it drives Paste, so it needs somewhere to paste
+//   ""         none of these (search, copy, show a result)
 function editingKind(action) {
     if (!action)
         return ""
@@ -567,11 +572,36 @@ function editingKind(action) {
         else if (r === "paste")
             wantsPaste = true
     }
-    if (after === "paste-result" || after === "cut" || before === "cut" || wantsCut)
+    if (after === "cut" || before === "cut" || wantsCut)
         return "replace"
+    if (after === "paste-result")
+        return "result"
     if (after === "paste" || after === "paste-plain" || before === "paste" || before === "paste-plain" || wantsPaste)
         return "paste"
     return ""
+}
+
+// Where text an action produced goes: "paste" it, or "copy" it to the
+// clipboard.
+//
+// In an editable field a paste replaces the selection, which is what an
+// action that reworks the selected text wants. Text that cannot be edited (a
+// web page, a viewer, a terminal's output) has nowhere to take the result, so
+// it is copied for the user to paste where they want it. Pasting there would
+// do nothing, or in a terminal type the result at the prompt.
+//
+// An action that is about pasting rather than about the selection
+// (requirements: [paste], or run with nothing selected) goes wherever a
+// paste can go, and that includes a terminal.
+function resultTarget(action, input, context) {
+    if (!context)
+        return "copy"
+    if (context.canReplace)
+        return "paste"
+    var selected = !!(input && typeof input.text === "string" && input.text.length)
+    if (editingKind(action) === "paste" || !selected)
+        return context.canPaste || context.terminal ? "paste" : "copy"
+    return "copy"
 }
 
 function isEditingAction(action) {

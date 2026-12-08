@@ -18,6 +18,7 @@ new Function("A", source + `
   A.isTerminalClass = isTerminalClass; A.splitList = splitList; A.SEARCH_ENGINES = SEARCH_ENGINES;
   A.excludedAppList = excludedAppList; A.runningWindowOptions = runningWindowOptions;
   A.isEditingAction = isEditingAction; A.resolveEditable = resolveEditable; A.editingKind = editingKind;
+  A.resultTarget = resultTarget;
   A.panelRequest = panelRequest;`)(A);
 
 let passed = 0;
@@ -183,7 +184,10 @@ test("icon specifiers", () => {
 });
 
 test("editing actions and editability", () => {
-  assert.equal(A.editingKind({ after: "paste-result" }), "replace");
+  assert.equal(A.editingKind({ after: "paste-result" }), "result");
+  assert.equal(A.editingKind({ after: "paste-result", before: "cut" }), "replace");
+  assert.equal(A.editingKind({ after: "paste-result", requirements: ["text", "cut"] }), "replace");
+  assert.equal(A.editingKind({ after: "cut" }), "replace");
   assert.equal(A.editingKind({ requirements: ["paste"], keyCombos: ["command v", "return"] }), "paste");
   assert.equal(A.isEditingAction({ after: "paste-result" }), true);
   assert.equal(A.isEditingAction({ before: "cut" }), true);
@@ -288,6 +292,42 @@ test("runner: errors are classified", () => {
   assert.equal(r.done.error.kind, "signin");
   r = runRunner({ mode: "action", extension: baseExt, action: { javascript: "this is not js" }, input: { text: "a" } });
   assert.equal(r.done.error.kind, "error");
+});
+
+test("resultTarget: a reworked selection is pasted where it can be edited, copied where it cannot", () => {
+  const selection = { text: "some words" };
+  const transform = { after: "paste-result" };
+  const field = { canReplace: true, canPaste: true, terminal: false };
+  const page = { canReplace: false, canPaste: false, terminal: false };
+  const terminal = { canReplace: false, canPaste: true, terminal: true };
+  assert.equal(A.resultTarget(transform, selection, field), "paste");
+  // An editable field takes the result even when the clipboard was empty,
+  // which is all canPaste being false means there.
+  assert.equal(A.resultTarget(transform, selection, { canReplace: true, canPaste: false, terminal: false }), "paste");
+  assert.equal(A.resultTarget(transform, selection, page), "copy");
+  // Pasting into a terminal would type the result at the prompt.
+  assert.equal(A.resultTarget(transform, selection, terminal), "copy");
+  // A script that calls pasteText declares nothing: it is judged the same way.
+  assert.equal(A.resultTarget({}, selection, page), "copy");
+  assert.equal(A.resultTarget({}, selection, terminal), "copy");
+  assert.equal(A.resultTarget(null, selection, field), "paste");
+  // An unknown field offered Paste by a long press is still not known to be
+  // editable, so a reworked selection is copied, not pasted over who knows what.
+  assert.equal(A.resultTarget(transform, selection, { canReplace: false, canPaste: true, terminal: false }), "copy");
+  assert.equal(A.resultTarget(transform, selection, null), "copy");
+});
+
+test("resultTarget: an action about pasting goes wherever a paste can", () => {
+  const paster = { requirements: ["paste"] };
+  const terminal = { canReplace: false, canPaste: true, terminal: true };
+  const page = { canReplace: false, canPaste: false, terminal: false };
+  assert.equal(A.resultTarget(paster, { text: "selected" }, terminal), "paste");
+  assert.equal(A.resultTarget({ after: "paste-plain" }, { text: "selected" }, terminal), "paste");
+  assert.equal(A.resultTarget(paster, { text: "selected" }, page), "copy");
+  // Nothing selected (a long press): there is no selection to rework.
+  assert.equal(A.resultTarget({}, { text: "" }, terminal), "paste");
+  assert.equal(A.resultTarget({}, null, { canReplace: false, canPaste: true, terminal: false }), "paste");
+  assert.equal(A.resultTarget({}, { text: "" }, page), "copy");
 });
 
 test("panelRequest: the icon's request places the card", () => {

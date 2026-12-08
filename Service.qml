@@ -1081,8 +1081,10 @@ Item {
         var req = Actions.checkRequirements(reqs, input, context, options)
         if (!req.ok)
             return null
-        // Text-replacing actions need an editable field under the selection;
-        // paste-type actions need somewhere to paste (a terminal counts).
+        // Actions that cut need an editable field under the selection;
+        // paste-type actions need somewhere to paste (a terminal counts). An
+        // action that only puts its result back is offered on any text: where
+        // the field cannot be edited, the result is copied instead.
         var editing = Actions.editingKind(action)
         if (editing === "replace" && !context.canReplace)
             return null
@@ -1335,7 +1337,12 @@ Item {
             return
         }
         var text = current.lastResult || ""
-        pasteText(text, false, function () { hidePopup() })
+        // A previewed result is already on the clipboard. Where it cannot be
+        // pasted over the selection, that is where it stays.
+        if (Actions.resultTarget(null, current.input, current.context) === "paste")
+            pasteText(text, false, function () { hidePopup() })
+        else
+            hidePopup()
     }
 
     property var pendingConfirm: null
@@ -1712,18 +1719,17 @@ Item {
         var after = button.action.after || ""
         var text = result === undefined || result === null ? "" : String(result)
         var context = current.context
-        var pasteOrCopy = function (done) {
-            if (context.canPaste || context.terminal)
-                pasteText(text, !!button.action.restorePasteboard, done)
-            else
-                copyText(text, done)
-        }
         switch (after) {
         case "copy-result":
             copyText(text, function () { showResult("Copied", false); autoHide.restart() })
             break
         case "paste-result":
-            pasteOrCopy(function () { finishAction(button) })
+            // Over the selection where it can be edited; to the clipboard,
+            // and saying so, where it cannot.
+            if (Actions.resultTarget(button.action, current.input, context) === "paste")
+                pasteText(text, !!button.action.restorePasteboard, function () { finishAction(button) })
+            else
+                copyText(text, function () { showResult("Copied", false); autoHide.restart() })
             break
         case "preview-result":
             current.lastResult = text
@@ -1973,10 +1979,13 @@ Item {
             runNativeAction(text, opts, button, done)
             return
         case "pasteText":
-            if (context && (context.canPaste || context.terminal))
+            // The same rule as paste-result: an extension that reworks the
+            // selection pastes over it in an editable field, and has its
+            // result copied where the text cannot be edited.
+            if (Actions.resultTarget(button ? button.action : null, current ? current.input : null, context) === "paste")
                 pasteText(text, !!opts.restore, done)
             else
-                copyText(text, done)
+                copyText(text, function () { showResult("Copied", false); autoHide.restart(); done() })
             return
         case "copyText":
             copyText(text, function () { if (opts.notify !== false) { showResult("Copied", false); autoHide.restart() } done() })

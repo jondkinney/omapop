@@ -4,17 +4,24 @@ import vm from 'node:vm';
 import test from 'node:test';
 
 const source = readFileSync(new URL('../Service.qml', import.meta.url), 'utf8');
-const names = ['runJavascriptAction','handleRunnerCall','setExtensionEnabled','setExtensionOption','extensionPreferences','setExtensionCommandKey','installFromDirectory','populateVerifiedModule'];
+// The real rules for what is offered and where a result goes.
+const realActions = vm.createContext({});
+vm.runInContext(readFileSync(new URL('../Actions.js', import.meta.url), 'utf8').replace(/^\.pragma library\s*/, ''), realActions);
+const names = ['runJavascriptAction','handleRunnerCall','setExtensionEnabled','setExtensionOption','extensionPreferences','setExtensionCommandKey','installFromDirectory','populateVerifiedModule',
+  'actionButton','extensionButtons','optionValues','applyAfter','handleResultClick'];
 const functions = [...source.matchAll(/^    function (\w+)\([^]*?^    \}/gm)].filter(m => names.includes(m[1])).map(m => m[0]).join('\n');
 function harness() {
   const events = [], pending = [], writes = [];
   let spec, exit, done = 0;
   const c = vm.createContext({
-    current: { input: {text:'selection'}, context: {canPaste:true,clipboardText:'plain',windowAddress:'0x123'} },
+    current: { input: {text:'selection'}, context: {canReplace:true,canPaste:true,clipboardText:'plain',windowAddress:'0x123'} },
     runtimeCommand: () => ['fake-runtime'], runnerRequest: () => '{}', parseJson: JSON.parse, busyTask:null, busy:false,
     popup: {showBusy(){}}, rearm: {restart(){}}, autoHide: {restart(){}}, commandKey:'super',
     Actions: {oneLine:String,extensionCommandKey:(global,local)=>local==='ctrl'||local==='super'?local:global,
-      parseKeyCombo:(text,key)=>({text,key})},
+      parseKeyCombo:(text,key)=>({text,key}),
+      resultTarget:realActions.resultTarget,editingKind:realActions.editingKind,
+      appAllowed:realActions.appAllowed,checkRequirements:realActions.checkRequirements,applyRegex:realActions.applyRegex},
+    finishAction(){events.push(['finish'])},hidePopup(){events.push(['hide'])},
     spawn(s, cb){spec=s;exit=cb;return {cancel(){}}},
     pasteText(text,restore,cb){events.push(['paste',text]);pending.push(cb)},
     copyText(text,cb){events.push(['copy',text]);pending.push(cb)},
@@ -89,4 +96,57 @@ test('successful module population exposes declared options',()=>{
   assert.equal(h.c.moduleActions.example[0].title,'current');
   assert.equal(h.c.extensions[0].options.length,2);
   assert.equal(h.c.extensions[0].options[1].defaultValue,true);
+});
+const editableField={canReplace:true,canCut:true,canPaste:true,terminal:false,appIdentifier:'org.gnome.TextEditor'};
+const webPage={canReplace:false,canCut:false,canPaste:false,terminal:false,appIdentifier:'chromium'};
+const terminalOutput={canReplace:false,canCut:false,canPaste:true,terminal:true,appIdentifier:'foot'};
+test('an action that reworks the selection is offered on text that cannot be edited; one that cuts is not',()=>{
+  const h=harness();
+  h.c.extensions=[
+    {identifier:'upper',name:'Uppercase',enabled:true,actions:[{after:'paste-result',title:'Uppercase'}]},
+    {identifier:'cutter',name:'Cutter',enabled:true,actions:[{before:'cut',after:'paste-result',title:'Cutter'}]},
+    {identifier:'needs-cut',name:'Needs cut',enabled:true,actions:[{requirements:['text','cut'],title:'Needs cut'}]},
+    {identifier:'paster',name:'Paster',enabled:true,actions:[{requirements:['paste'],title:'Paster'}]},
+  ];
+  const offered=context=>Array.from(h.c.extensionButtons({text:'some words'},context),button=>button.ext.identifier);
+  assert.deepEqual(offered(editableField),['upper','cutter','needs-cut','paster']);
+  assert.deepEqual(offered(webPage),['upper']);
+  assert.deepEqual(offered(terminalOutput),['upper','paster']);
+});
+test('paste-result pastes over an editable selection and copies, saying so, anywhere else',()=>{
+  const button={action:{after:'paste-result'}};
+  let h=harness();h.c.current.context=editableField;
+  h.c.applyAfter(button,'SOME WORDS');
+  assert.deepEqual(h.events,[['paste','SOME WORDS']]);
+  h.pending.shift()();assert.deepEqual(h.events.at(-1),['finish']);
+  for(const context of [webPage,terminalOutput]){
+    h=harness();h.c.current.context=context;
+    h.c.applyAfter(button,'SOME WORDS');
+    assert.deepEqual(h.events,[['copy','SOME WORDS']],context.appIdentifier);
+    h.pending.shift()();assert.deepEqual(h.events.at(-1),['result','Copied'],context.appIdentifier);
+  }
+});
+test('a script that pastes a reworked selection has it copied where the text cannot be edited',()=>{
+  for(const context of [webPage,terminalOutput]){
+    const h=harness();h.c.current.context=context;h.start();
+    h.line({call:'pasteText',args:['lowered',{}]});h.line({done:true,result:null});h.exit();
+    assert.deepEqual(h.events,[['copy','lowered']],context.appIdentifier);
+    h.pending.shift()();assert.deepEqual(h.events.at(-1),['result','Copied'],context.appIdentifier);
+    assert.equal(h.done,1);
+  }
+});
+test('a script about pasting still pastes into a terminal, and anything pastes with nothing selected',()=>{
+  let h=harness();h.c.current.context=terminalOutput;
+  h.c.runJavascriptAction({ext:{dir:'/tmp/example',name:'Test',commandKey:'ctrl'},action:{requirements:['paste']},path:[0]},{},()=>{});
+  h.line({call:'pasteText',args:['from the clipboard',{}]});h.line({done:true,result:null});h.exit();
+  assert.deepEqual(h.events,[['paste','from the clipboard']]);
+  h=harness();h.c.current.context=terminalOutput;h.c.current.input={text:''};h.start();
+  h.line({call:'pasteText',args:['typed',{}]});h.line({done:true,result:null});h.exit();
+  assert.deepEqual(h.events,[['paste','typed']]);
+});
+test('clicking a previewed result pastes it only where the selection can be replaced',()=>{
+  let h=harness();h.c.popup.resultPreview=true;h.c.current.context=editableField;h.c.current.lastResult='preview';
+  h.c.handleResultClick();assert.deepEqual(h.events,[['paste','preview']]);
+  h=harness();h.c.popup.resultPreview=true;h.c.current.context=webPage;h.c.current.lastResult='preview';
+  h.c.handleResultClick();assert.deepEqual(h.events,[['hide']]);
 });
