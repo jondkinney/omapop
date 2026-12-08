@@ -1299,6 +1299,16 @@ Item {
         rearm.restart()
     }
 
+    // Say that a result went to the clipboard, and mark the notice as showing.
+    // An extension's script finishes right after its last effect, and without
+    // the mark that finish closes the popup before "Copied" can be read.
+    function showCopied() {
+        if (current)
+            current.actionResultVisible = true
+        showResult("Copied", false)
+        autoHide.restart()
+    }
+
     // ------------------------------------------------------------ clicks
 
     function clickModifiers(qtModifiers) {
@@ -1985,10 +1995,10 @@ Item {
             if (Actions.resultTarget(button ? button.action : null, current ? current.input : null, context) === "paste")
                 pasteText(text, !!opts.restore, done)
             else
-                copyText(text, function () { showResult("Copied", false); autoHide.restart(); done() })
+                copyText(text, function () { showCopied(); done() })
             return
         case "copyText":
-            copyText(text, function () { if (opts.notify !== false) { showResult("Copied", false); autoHide.restart() } done() })
+            copyText(text, function () { if (opts.notify !== false) showCopied(); done() })
             return
         case "pasteboardWrite":
             copyText(text, done)

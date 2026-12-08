@@ -8,15 +8,17 @@ const source = readFileSync(new URL('../Service.qml', import.meta.url), 'utf8');
 const realActions = vm.createContext({});
 vm.runInContext(readFileSync(new URL('../Actions.js', import.meta.url), 'utf8').replace(/^\.pragma library\s*/, ''), realActions);
 const names = ['runJavascriptAction','handleRunnerCall','setExtensionEnabled','setExtensionOption','extensionPreferences','setExtensionCommandKey','installFromDirectory','populateVerifiedModule',
-  'actionButton','extensionButtons','optionValues','applyAfter','handleResultClick'];
-const functions = [...source.matchAll(/^    function (\w+)\([^]*?^    \}/gm)].filter(m => names.includes(m[1])).map(m => m[0]).join('\n');
-function harness() {
+  'actionButton','extensionButtons','optionValues','applyAfter','handleResultClick','showCopied'];
+const declared = [...source.matchAll(/^    function (\w+)\([^]*?^    \}/gm)];
+const pick = wanted => declared.filter(m => wanted.includes(m[1])).map(m => m[0]).join('\n');
+// `real` names service functions to run as written in place of the stubs.
+function harness(real = []) {
   const events = [], pending = [], writes = [];
   let spec, exit, done = 0;
   const c = vm.createContext({
     current: { input: {text:'selection'}, context: {canReplace:true,canPaste:true,clipboardText:'plain',windowAddress:'0x123'} },
     runtimeCommand: () => ['fake-runtime'], runnerRequest: () => '{}', parseJson: JSON.parse, busyTask:null, busy:false,
-    popup: {showBusy(){}}, rearm: {restart(){}}, autoHide: {restart(){}}, commandKey:'super',
+    popup: {showBusy(){},visible:true}, rearm: {restart(){}}, autoHide: {restart(){}}, commandKey:'super',
     Actions: {oneLine:String,extensionCommandKey:(global,local)=>local==='ctrl'||local==='super'?local:global,
       parseKeyCombo:(text,key)=>({text,key}),
       resultTarget:realActions.resultTarget,editingKind:realActions.editingKind,
@@ -28,12 +30,12 @@ function harness() {
     performCommand(text,cb){events.push(['command',text]);pending.push(cb)},
     sendKeys(keys,target,cb){events.push(['keys',JSON.parse(JSON.stringify(keys))]);pending.push(cb)},
     openUrl(url){events.push(['url',url])}, showResult(text){events.push(['result',text])},
-    showStatus(){},log(){},scriptFailed(text){events.push(['error',text])},
+    showStatus(){},log(){},warn(){},scriptFailed(text){events.push(['error',text])},
     extensions:[],writeSettings(value){writes.push(JSON.parse(JSON.stringify(value)))},
     extensionDownloads:false,directoryInstalling:{},directoryStatus:'',
     populatedIds:{},moduleActions:{},readGeneration:3,tagModuleAction(){},
   });
-  vm.runInContext(functions, c);
+  vm.runInContext(pick(names.concat(real)), c);
   return {c,events,pending,writes,start(){c.runJavascriptAction({ext:{dir:'/tmp/example',name:'Test',commandKey:'ctrl'},action:{},path:[0]}, {},()=>done++)},
     populate(selection){c.populateVerifiedModule({dir:'/tmp/example',identifier:'example',entitlements:['dynamic']},()=>done++,selection)},
     line(msg){spec.onLine(JSON.stringify(msg))},exit(result={ok:true}){exit(result)},get done(){return done}};
@@ -149,4 +151,29 @@ test('clicking a previewed result pastes it only where the selection can be repl
   h.c.handleResultClick();assert.deepEqual(h.events,[['paste','preview']]);
   h=harness();h.c.popup.resultPreview=true;h.c.current.context=webPage;h.c.current.lastResult='preview';
   h.c.handleResultClick();assert.deepEqual(h.events,[['hide']]);
+});
+test('a module action whose result is copied leaves the Copied notice up when it finishes',()=>{
+  // Underscore and Lowercase are this shape: no `after`, the script calls pasteText itself.
+  const click=context=>{
+    const h=harness(['runVerifiedExtensionAction','runSteps','finishAction']);h.c.current.context=context;
+    h.c.runVerifiedExtensionAction({ext:{dir:'/tmp/example',name:'Underscore'},action:{type:'module',hasCode:true},path:[0]},{});
+    return h;
+  };
+  for(const effect of [['pasteText',['under_scored',{}]],['copyText',['under_scored',{notify:true}]]]){
+    const h=click(webPage);
+    h.line({call:effect[0],args:effect[1]});h.line({done:true,result:null});h.exit();
+    assert.deepEqual(h.events,[['copy','under_scored']],effect[0]);
+    h.pending.shift()();
+    assert.deepEqual(h.events.slice(1),[['result','Copied']],effect[0]+' must not close the popup');
+    assert.equal(h.c.current.actionResultVisible,true,effect[0]);
+  }
+  // Pasted over an editable selection, there is nothing to say and the popup closes.
+  const h=click(editableField);
+  h.line({call:'pasteText',args:['under_scored',{}]});h.line({done:true,result:null});h.exit();
+  assert.deepEqual(h.events,[['paste','under_scored']]);
+  h.pending.shift()();assert.deepEqual(h.events.slice(1),[['hide']]);
+  // A script that copies without a notice closes the popup as before.
+  const quiet=click(webPage);
+  quiet.line({call:'copyText',args:['silent',{notify:false}]});quiet.line({done:true,result:null});quiet.exit();
+  quiet.pending.shift()();assert.deepEqual(quiet.events,[['copy','silent'],['hide']]);
 });
