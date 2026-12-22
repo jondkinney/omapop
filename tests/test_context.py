@@ -16,7 +16,7 @@ context = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(context)
 
 SPI = SimpleNamespace(
-    StateType=SimpleNamespace(**{name: name for name in ("ACTIVE", "SHOWING", "FOCUSED", "EDITABLE", "MULTI_LINE")}),
+    StateType=SimpleNamespace(**{name: name for name in ("ACTIVE", "VISIBLE", "SHOWING", "FOCUSED", "EDITABLE", "MULTI_LINE")}),
     CoordType=SimpleNamespace(SCREEN="screen", WINDOW="window"),
     Text=SimpleNamespace(get_selection=lambda obj, index: obj.get_selection(index)),
 )
@@ -247,6 +247,77 @@ class ContextTests(unittest.TestCase):
         canvas.parent = document
         window.get_accessible_at_point = lambda *_: canvas
         self.assertIs(context.describe(123, (320, 240), (0, 0), 2)["selection"], False)
+
+    def slack_tree(self, scale=2, app="slack"):
+        # Slack's frame skips straight to an empty full-size panel. Its
+        # sibling contains the web document and a virtualized message list.
+        window, document, upper, message = self.chromium_tree(scale)
+        document.get_application = lambda: SimpleNamespace(get_name=lambda: app, get_toolkit_name=lambda: "Chromium")
+        messages = Node("list", states=("VISIBLE",), bounds=(0, 580 * scale, 2, 2), children=(upper, message))
+        messages.states.remove("SHOWING")
+        # Chromium also marks the entire list container as selected.
+        section = Node("section", bounds=document.bounds, children=(messages,), text=Text([(0, 1)], offset=0))
+        section.parent = document
+        document.children = [section]
+        content = Node("panel", bounds=window.bounds, children=(document,), text=Text())
+        content.get_accessible_at_point = Mock(return_value=section)
+        overlay = Node("panel", bounds=window.bounds, text=Text())
+        overlay.text.get_character_count = Mock(return_value=0)
+        parent = Node("panel", bounds=window.bounds, children=(content, overlay))
+        parent.parent = window
+        window.children = [parent]
+        window.get_accessible_at_point = Mock(return_value=overlay)
+        return content, overlay, messages, message
+
+    def test_slack_message_behind_empty_panel_uses_physical_coordinates(self):
+        for scale in (1, 1.25, 2, 3.2):
+            with self.subTest(scale=scale):
+                content, _, _, message = self.slack_tree(scale, "Slack")
+                with patch.object(message.text, "get_offset_at_point", return_value=25) as offset:
+                    result = context.describe(123, (332, 278), (12, 38), scale)
+                    self.assertIs(result["selection"], True)
+                    self.assertIs(result["editable"], False)
+                    offset.assert_called_once_with(round(320 * scale), round(240 * scale), "window")
+                    content.get_accessible_at_point.assert_called_once_with(*offset.call_args.args)
+
+    def test_slack_overlay_never_confirms_selection_elsewhere(self):
+        _, _, _, message = self.slack_tree()
+        self.assertIs(context.describe(123, (320, 120), (0, 0), 2)["selection"], False)
+        self.assertIsNone(context.describe(123, (320, 350), (0, 0), 2)["selection"])
+        message.text.offset = 5
+        self.assertIs(context.describe(123, (320, 240), (0, 0), 2)["selection"], False)
+        message.text.offset = -1
+        self.assertIsNone(context.describe(123, (320, 240), (0, 0), 2)["selection"])
+        message.text.ranges = []
+        self.assertIs(context.describe(123, (320, 240), (0, 0), 2)["selection"], False)
+
+    def test_slack_list_can_resolve_a_delayed_hit_once(self):
+        _, _, messages, message = self.slack_tree()
+        messages.get_accessible_at_point = Mock(side_effect=[messages, message])
+        self.assertIs(context.describe(123, (320, 240), (0, 0), 2)["selection"], True)
+        self.assertEqual(messages.get_accessible_at_point.call_count, 2)
+
+    def test_slack_list_cannot_confirm_hidden_or_out_of_bounds_hits(self):
+        _, _, messages, message = self.slack_tree()
+        messages.get_accessible_at_point = Mock(return_value=message)
+        self.assertIsNone(context.describe(123, (320, 120), (0, 0), 2)["selection"])
+        message.states.remove("SHOWING")
+        self.assertIsNone(context.describe(123, (320, 240), (0, 0), 2)["selection"])
+
+    def test_only_slacks_empty_full_window_overlay_can_be_skipped(self):
+        for case in ("other app", "focused", "nonempty", "smaller", "ambiguous"):
+            with self.subTest(case=case):
+                content, overlay, _, _ = self.slack_tree(app="Chromium" if case == "other app" else "slack")
+                if case == "focused":
+                    overlay.states.add("FOCUSED")
+                elif case == "nonempty":
+                    overlay.text.get_character_count.return_value = 1
+                elif case == "smaller":
+                    overlay.bounds = (0, 0, 500, 500)
+                elif case == "ambiguous":
+                    overlay.parent.children.append(Node("panel"))
+                self.assertIs(context.describe(123, (320, 240), (0, 0), 2)["selection"], False)
+                content.get_accessible_at_point.assert_not_called()
 
     def test_other_toolkits_keep_logical_coordinates_on_scaled_monitors(self):
         self.field.get_application = lambda: SimpleNamespace(get_name=lambda: "GTK app", get_toolkit_name=lambda: "gtk")

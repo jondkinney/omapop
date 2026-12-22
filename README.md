@@ -531,7 +531,10 @@ processes. The boundaries, and the contract at each:
   the gesture's position in the active window, with desktop coordinates
   converted using the compositor's window position and monitor scale.
   Chromium's web accessibility tree uses physical pixels while its browser
-  controls report logical bounds, so the probe accounts for both. A stale focused field
+  controls report logical bounds, so the probe accounts for both. In Slack,
+  an empty panel can cover the message pane in the accessibility tree. The
+  helper checks the content panel at the same point and verifies the bounds
+  of any message the list reports there. A stale focused field
   elsewhere cannot confirm a selection or offer Paste on a canvas. Tree walks
   have a 240 ms work budget and each AT-SPI call has a short timeout; the shell
   treats replies taking more than 300 ms as unknown. Requests are capped at

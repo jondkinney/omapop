@@ -172,11 +172,69 @@ def active_window(node, deadline):
     return None
 
 
-def point_path(window, x, y, deadline, coordinates=None, chromium_scale=1, node_points=None):
+def slack_content_panel(overlay, window, coordinates):
+    """Slack's frame can hit a childless, window-sized panel over the web view."""
+    if overlay.get_role_name() != "panel" or overlay.get_child_count() != 0:
+        return None
+    states = overlay.get_state_set()
+    if states.contains(Atspi.StateType.FOCUSED) or states.contains(Atspi.StateType.EDITABLE):
+        return None
+    text = overlay.get_text_iface()
+    if text is not None and text.get_character_count() != 0:
+        return None
+    parent = overlay.get_parent()  # Chromium's hit test skips intermediate panels.
+    if parent is None or parent.get_child_count() != 2:
+        return None
+    siblings = [parent.get_child_at_index(i) for i in range(2)]
+    if overlay not in siblings:
+        return None
+    siblings.remove(overlay)
+    sibling = siblings[0]
+    if sibling is None or sibling.get_role_name() != "panel" or sibling.get_child_count() < 1:
+        return None
+
+    def bounds(node):
+        rect = node.get_component_iface().get_extents(coordinates)
+        return rect.x, rect.y, rect.width, rect.height
+
+    if bounds(overlay) == bounds(window) == bounds(sibling):
+        return sibling
+    return None
+
+
+def slack_list_hit(section, x, y, coordinates, deadline):
+    # Slack's virtualized list can report 2x2 bounds outside its messages.
+    # The list itself is VISIBLE but only its on-screen items are SHOWING.
+    # Ask it for the hit directly, then validate the actual item's bounds in
+    # point_path. Never walk the list looking for a selection elsewhere.
+    count = section.get_child_count()
+    if count > 8:
+        return None
+    for index in range(count):
+        if time.monotonic() >= deadline:
+            break
+        child = section.get_child_at_index(index)
+        if child is None or child.get_role_name() != "list":
+            continue
+        if not child.get_state_set().contains(Atspi.StateType.VISIBLE):
+            continue
+        component = child.get_component_iface()
+        hit = component.get_accessible_at_point(x, y, coordinates)
+        # Chromium can answer the first hit with just the container while
+        # the renderer resolves the point. Retry once within the same budget.
+        if hit == child and time.monotonic() + .01 < deadline:
+            time.sleep(.01)
+            hit = component.get_accessible_at_point(x, y, coordinates)
+        return hit if hit not in (child, section) else None
+    return None
+
+
+def point_path(window, x, y, deadline, coordinates=None, chromium_scale=1, node_points=None, slack=False):
     """Hit-test down from the active window, never search unrelated fields."""
     path = []
     node = window
     web_nodes = {}
+    behind_overlay = False
     node_points = {} if node_points is None else node_points
     hit_x, hit_y = round(x * chromium_scale), round(y * chromium_scale)
 
@@ -226,6 +284,25 @@ def point_path(window, x, y, deadline, coordinates=None, chromium_scale=1, node_
         path.append(node)
         child = component.get_accessible_at_point(hit_x, hit_y, coordinates)
         if child is None or child == node:
+            if slack and not behind_overlay and time.monotonic() < deadline:
+                content = slack_content_panel(node, window, coordinates)
+                if content is not None:
+                    behind_overlay = True
+                    path.pop()
+                    node = content
+                    continue
+            if behind_overlay and node.get_role_name() == "section":
+                hit = slack_list_hit(node, hit_x, hit_y, coordinates, deadline)
+                if hit is not None:
+                    node = hit
+                    continue
+            if behind_overlay:
+                # Chromium reports a selection on the enclosing section for
+                # every point in the list, even over another message. Only the
+                # actual hit can confirm it. Unresolved hits need fresh PRIMARY.
+                if node.get_role_name() in ("section", "panel", "list", "document web"):
+                    return []
+                return [node]
             return path
         node = child
     return None
@@ -306,11 +383,13 @@ def describe(pid, point=None, origin=None, scale=1):
             editable = False
         app = ""
         chromium_scale = 1
+        slack = False
         try:
             a = node.get_application()
             app = (a.get_name() or "")[:64] if a else ""
             if a and (a.get_toolkit_name() or "")[:64].lower() == "chromium":
                 chromium_scale = scale
+                slack = app.lower() == "slack"
         except Exception:  # noqa: BLE001
             pass
         selection = None
@@ -322,7 +401,7 @@ def describe(pid, point=None, origin=None, scale=1):
                 point = (point[0] - origin[0], point[1] - origin[1])
                 coordinates = Atspi.CoordType.WINDOW
             node_points = {}
-            path = point_path(window, *point, deadline, coordinates, chromium_scale, node_points)
+            path = point_path(window, *point, deadline, coordinates, chromium_scale, node_points, slack=slack)
             if path is None:
                 editable = None
             else:
