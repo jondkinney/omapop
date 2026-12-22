@@ -17,7 +17,7 @@ ColumnLayout {
         { title: "Selection", keys: ["longPress", "requireTerminalShift", "position", "shortcut", "excludedApps"] },
         { title: "Search", keys: ["searchEngine", "searchUrl"] },
         { title: "General", keys: ["showBarIcon", "extensionDownloads", "directoryRefresh"] },
-        { title: "Advanced", keys: ["dragThreshold", "hideDistance", "maxSelectionKiB", "accessibilityProbe", "assumeEditable", "terminalClasses", "commandKey"] }
+        { title: "Advanced", keys: ["dragThreshold", "hideDistance", "escapeSeconds", "maxSelectionKiB", "accessibilityProbe", "assumeEditable", "terminalClasses", "commandKey"] }
     ]
     readonly property var labels: ({
         position: "Popup position", showBarIcon: "Show bar icon",

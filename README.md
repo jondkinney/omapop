@@ -79,6 +79,11 @@ reloads its configuration (`hyprctl reload`), or immediately with
   selection text for Copy, Search or text-processing actions.
   If you start dragging after the hold, releasing the button evaluates the new
   selection normally, including on read-only page text.
+- **Click ×** at the left end of the bar to keep the text selected and use
+  your editor's own controls. For the first **2 seconds** after a mouse
+  selection or long press opens the bar, **Esc** closes it without sending Esc
+  to the app. A second Esc goes to the app immediately. Change the interval
+  under **Settings → Advanced → Capture Esc** or set it to 0 to turn it off.
 - The bar hides when you click elsewhere, press a key, scroll, move the pointer
   away, or switch window or workspace. Hold **Super** while selecting to keep
   it away.
@@ -146,6 +151,7 @@ number values; omit it for text values. The available setting keys are:
 | Assume unknown fields are editable | `assumeEditable` | Off by default. See "When each button appears". |
 | Detect editable fields via accessibility | `accessibilityProbe` | Checks editability and text-selection ranges at the gesture; enables the session accessibility flag. Without it, automatic popups require a fresh primary selection. |
 | Hide when pointer moves away | `hideDistance` | Distance in pixels. |
+| Capture Esc | `escapeSeconds` | Seconds to keep plain Esc from reaching the app while a mouse-opened menu is visible (0–10, default 2). |
 | Show on long press | `longPress` | Off by default. When enabled, hold the left button half a second to show the bar without a selection. |
 | Require Shift in terminals | `requireTerminalShift` | On by default. Hold Shift throughout terminal selections; long press and explicit keyboard invocation are unaffected. Uses the Terminal apps list under Advanced. |
 | Largest selection read | `maxSelectionKiB` | Selections larger than this (KiB) are ignored. |
@@ -403,7 +409,9 @@ explicit enablement, or enable the packages individually on the new machine.
    and releases, with the cursor position, the monitor and the active window,
    as `custom>>omapop|...` events on Hyprland's event socket. It also reports
    key presses, scrolling and a pointer that has wandered off while the bar is
-   up, so the bar can dismiss itself. `bin/omapop-context.py` stays running
+   up, so the bar can dismiss itself. A separate plain Escape bind is enabled
+   only during the capture interval. Hyprland disables it on dismissal or
+   timeout without taking keyboard focus from the app. `bin/omapop-context.py` stays running
    beside it and answers, over AT-SPI, whether the focused widget of the window
    is editable.
 2. A `wl-paste --primary --watch` child reports every change of the primary

@@ -48,7 +48,7 @@ PanelWindow {
     signal busyCancelled()
     signal geometryReady()
     signal keyActivate(int index)
-    signal keyDismiss()
+    signal dismissRequested()
 
     readonly property color bg: OmarchyTheme.Color.popups.background
     readonly property color fg: OmarchyTheme.Color.popups.text
@@ -60,7 +60,7 @@ PanelWindow {
     readonly property int totalWidth: Math.max(card.implicitWidth, labelBox.implicitWidth) + 2
     readonly property int totalHeight: labelHeight + nubSize + card.implicitHeight + nubSize
     readonly property bool above: preferAbove ? (anchorY - gapToPointer - totalHeight >= 0) : (anchorY + gapToPointer + totalHeight > screenH)
-    readonly property int desiredLeft: primaryCenter >= 0 ? Math.round(anchorX - primaryCenter) : anchorX - Math.round(totalWidth / 2)
+    readonly property int desiredLeft: primaryCenter >= 0 ? Math.round(anchorX - cardLeft - primaryCenter) : anchorX - Math.round(totalWidth / 2)
     readonly property int clampedLeft: Math.max(0, Math.min(screenW - totalWidth, desiredLeft))
     readonly property int cardLeft: Math.round((totalWidth - card.implicitWidth) / 2)
     // Where the nub points: at the pointer, but never past the card's rounded corners.
@@ -162,18 +162,21 @@ PanelWindow {
         })
     }
 
-    // Where the primary button sits, in window coordinates, so the bar can be
-    // shifted to put it under the pointer.
+    // Measure within the card so a wide hover title can change cardLeft
+    // without moving the buttons relative to the selection.
     function recomputePrimary() {
         if (primaryIndex < 0 || stack.length) {
             primaryCenter = -1
             return
         }
+        // A late extension replaces the delegates before the next layout
+        // pass. Measure Copy only after the row reserves space for Close.
+        buttonRow.forceLayout()
         var kids = buttonRow.children
         for (var i = 0; i < kids.length; i++) {
             var k = kids[i]
             if (k && k.index === primaryIndex && k.width > 0) {
-                var p = k.mapToItem(content, k.width / 2, 0)
+                var p = k.mapToItem(card, k.width / 2, 0)
                 primaryCenter = p.x
                 return
             }
@@ -285,9 +288,9 @@ PanelWindow {
                     if (win.stack.length)
                         win.popSubmenu()
                     else
-                        win.keyDismiss()
+                        win.dismissRequested()
                 } else if (event.key === Qt.Key_Escape) {
-                    win.keyDismiss()
+                    win.dismissRequested()
                 } else if (event.key >= Qt.Key_1 && event.key <= Qt.Key_9) {
                     var i = event.key - Qt.Key_1
                     if (win.mode === "buttons" && i < win.buttons.length)
@@ -377,6 +380,16 @@ PanelWindow {
                     visible: win.mode === "buttons"
                     spacing: 0
                     height: win.buttonSize
+
+                    // Outside the action model so shortcuts and numbering stay put.
+                    ActionButton {
+                        objectName: "closeMenu"
+                        button: ({ title: "Close", glyph: "\u{F0156}" })
+                        implicitWidth: Math.round(win.buttonSize * 0.8)
+                        glyphSize: Math.round(win.iconSize * 0.75)
+                        opacity: hovered ? 1 : 0.7
+                        onActivated: win.dismissRequested()
+                    }
 
                     // Back button while inside a submenu.
                     ActionButton {
@@ -523,6 +536,7 @@ PanelWindow {
         id: ab
         property var button: ({})
         property int index: -1
+        property int glyphSize: win.iconSize
         signal activated(var button, int mods)
         readonly property bool asText: button && button.showAs === "text"
         readonly property string label: button ? Actions.oneLine(button.textLabel || button.title || "", 40) : ""
@@ -560,7 +574,7 @@ PanelWindow {
             textFormat: Text.PlainText
             color: win.fg
             font.family: win.fontFamily
-            font.pixelSize: win.iconSize
+            font.pixelSize: ab.glyphSize
             renderType: Text.NativeRendering
         }
 

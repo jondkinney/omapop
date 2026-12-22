@@ -2,6 +2,7 @@
 -- Run: lua tests/engine.test.lua [path/to/engine.lua]
 local path = arg[1] or ((arg[0]:match("^(.*)/") or ".") .. "/../engine.lua")
 local bindings, subscriptions, timers, events = {}, {}, {}, {}
+local timeouts = {}
 local x, y, mask = 100, 100, 0
 local layers = {}
 local modifier_masks = {
@@ -16,11 +17,16 @@ hl = {
   get_active_window = function() return { class = "foot", title = "test", address = "0x1", pid = 1, at = { x = -1920, y = 38 } } end,
   get_layers = function() return layers end,
   is_key_down = function(key) return (mask & (modifier_masks[key] or 0)) ~= 0 end,
-  timer = function(callback) timers[#timers + 1] = callback end,
+  timer = function(callback, options)
+    timers[#timers + 1] = callback
+    timeouts[options.timeout] = callback
+  end,
   bind = function(key, callback, options)
-    local binding = { key = key, callback = callback, options = options }
+    local binding = { key = key, callback = callback, options = options, enabled = true }
     bindings[#bindings + 1] = binding
-    return { remove = function() error("must not dereference old mouse keybind handles") end }
+    function binding:remove() error("must not remove keybind handles") end
+    function binding:set_enabled(enabled) self.enabled = enabled end
+    return binding
   end,
   unbind = function(key)
     for i = #bindings, 1, -1 do
@@ -140,4 +146,43 @@ local before = #events
 for _, callback in ipairs(timers) do callback() end
 assert(#events == before, "retired timers must not emit another gesture")
 
-print("Engine modifier, pass-through, and reload tests passed")
+-- Hyprland delivers raw key events before dispatching matching binds.
+local key = subscriptions[#subscriptions].callback
+layers = { { namespace = "omapop", mapped = true } }
+__omapop.arm(80, 80, 120, 40, 2000)
+local escape = bindings[#bindings]
+assert(escape.key == "Escape" and escape.enabled and not escape.options.ignore_mods)
+local old_timeout = timeouts[2000]
+key(9, 1000, 1)
+assert(escape.enabled, "the raw key hook must let the Escape bind run")
+before = #events
+local result = escape.callback()
+assert(not (result and result.pass_event), "the first Escape must be consumed")
+timeouts[1]()
+assert(not escape.enabled and not __omapop.armed, "the next Escape must reach the app")
+assert(#events == before + 1 and events[#events] == "omapop|key|9")
+
+__omapop.arm(80, 80, 120, 40, 1500)
+old_timeout()
+assert(escape.enabled and #bindings == 7, "an old timer must not disable a new popup")
+timeouts[1500]()
+assert(not escape.enabled and __omapop.armed, "timeout ends capture, not the popup")
+key(9, 0, 1)
+assert(not __omapop.armed and events[#events] == "omapop|key|9")
+
+__omapop.arm(80, 80, 120, 40, 2000)
+key(50, 2000, 1)
+assert(escape.enabled, "a modifier alone should keep the menu open")
+key(38, 2100, 1)
+timeouts[1]()
+assert(not escape.enabled and events[#events] == "omapop|key|38")
+__omapop.arm(80, 80, 120, 40, 2000)
+__omapop.disarm()
+assert(not escape.enabled, "mouse dismissal ends capture immediately")
+__omapop.arm(80, 80, 120, 40, 0)
+assert(not escape.enabled, "zero must leave plain Escape alone")
+__omapop.arm(80, 80, 120, 40, 2000)
+layers = {}
+assert(escape.callback().pass_event and not escape.enabled, "never eat Escape after the shell disappears")
+
+print("Engine modifier, pass-through, dismissal and reload tests passed")

@@ -51,7 +51,7 @@ Item {
     readonly property string contextHelper: pluginDir + "/bin/omapop-context.py"
     readonly property string nativeHelper: pluginDir + "/bin/omapop-native.py"
     readonly property string directoryHelper: pluginDir + "/bin/omapop-directory.py"
-    readonly property int engineVersion: 5
+    readonly property int engineVersion: 6
 
     // Children get only what they need to reach the compositor and the display.
     readonly property var childEnv: ({
@@ -159,6 +159,7 @@ Item {
 
     readonly property int dragThreshold: clampInt(setting("dragThreshold", 6), 1, 100, 6)
     readonly property int hideDistance: clampInt(setting("hideDistance", 220), 40, 2000, 220)
+    readonly property int escapeSeconds: clampInt(setting("escapeSeconds", 2), 0, 10, 2)
     readonly property bool longPressEnabled: setting("longPress", false) === true
     readonly property bool requireTerminalShift: setting("requireTerminalShift", true) !== false
     readonly property int maxSelectionBytes: clampInt(setting("maxSelectionKiB", 256), 4, 4096, 256) * 1024
@@ -1234,7 +1235,8 @@ Item {
         onConfirmRejected: root.handleConfirm(false)
         onBusyCancelled: root.cancelBusy()
         onKeyActivate: function (index) { root.keyboardActivate(index) }
-        onKeyDismiss: root.hidePopup()
+        onDismissRequested: root.hidePopup()
+        onModeChanged: if (visible && mode !== "buttons") root.armEngine()
     }
 
     // Give keyboard focus back to the app before acting, so pastes land there.
@@ -1257,7 +1259,12 @@ Item {
         var mon = current.ctx.monitor
         var gx = Math.round(mon.x + popup.margins.left + r.x)
         var gy = Math.round(mon.y + popup.margins.top + r.y)
-        luaCall("__omapop.arm(" + gx + ", " + gy + ", " + Math.round(r.w) + ", " + Math.round(r.h) + ")")
+        // Late extension buttons and submenus can move the card. They must
+        // never restart the Escape window or take over shortcut navigation.
+        var elapsed = Math.max(0, Date.now() - popup.shownAt)
+        var escapeMs = popup.mode === "buttons" && current.trigger !== "shortcut" && !busy
+            ? Math.max(0, escapeSeconds * 1000 - elapsed) : 0
+        luaCall("__omapop.arm(" + gx + ", " + gy + ", " + Math.round(r.w) + ", " + Math.round(r.h) + ", " + escapeMs + ")")
     }
 
     Timer {

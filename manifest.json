@@ -33,6 +33,7 @@
       "searchUrl": "",
       "dragThreshold": 6,
       "hideDistance": 220,
+      "escapeSeconds": 2,
       "longPress": false,
       "requireTerminalShift": true,
       "maxSelectionKiB": 256,
@@ -119,6 +120,15 @@
         "min": 40,
         "max": 2000,
         "description": "The bar disappears once the pointer is this far from it."
+      },
+      {
+        "key": "escapeSeconds",
+        "type": "integer",
+        "label": "Capture Esc (seconds)",
+        "defaultValue": 2,
+        "min": 0,
+        "max": 10,
+        "description": "When the bar opens by mouse, Esc closes it without reaching the app for this many seconds. Set to 0 to always pass Esc through."
       },
       {
         "key": "longPress",

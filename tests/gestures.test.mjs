@@ -11,7 +11,7 @@ vm.runInContext(readFileSync(new URL("../Actions.js", import.meta.url), "utf8").
 const wanted = new Set([
   "onPress", "onRelease", "onSelectionChanged", "scheduleSelectionRead",
   "takePendingSelection", "cancelSelection", "trigger", "hidePopup",
-  "handleEngineEvent", "parseContext", "decodeField",
+  "handleEngineEvent", "parseContext", "decodeField", "armEngine",
   "isClickContinuation", "present", "handleClick", "clickModifiers",
   "automaticTriggerAllowed", "hasFreshSelection", "isSelectionGesture", "onContextLine",
 ]);
@@ -147,6 +147,34 @@ function test(name, run) {
 test("keyboard activation works before any mouse press", () => {
   const h = harness();
   assert.equal(h.c.clickModifiers(0x02000000).shift, true);
+});
+
+test("repositioning the menu only arms Escape for the original interval", () => {
+  const { c, select, advance, engineCalls } = harness();
+  c.escapeSeconds = 2;
+  c.popup.cardRect = () => ({ x: 1, y: 28, w: 180, h: 36 });
+  c.popup.margins = { left: 40, top: 10 };
+  select();
+  advance(100);
+  function check(expected) {
+    c.armEngine();
+    assert.equal(engineCalls.at(-1), `__omapop.arm(41, 38, 180, 36, ${expected})`);
+  }
+  const remaining = 2000 - (c.Date.now() - c.popup.shownAt);
+  check(remaining);
+  advance(500);
+  check(remaining - 500);
+  c.escapeSeconds = 0;
+  check(0);
+  c.escapeSeconds = 2;
+  c.current.trigger = "shortcut";
+  check(0);
+  c.current.trigger = "selection";
+  c.popup.mode = "result";
+  check(0);
+  c.popup.mode = "buttons";
+  advance(1500);
+  check(0);
 });
 
 test("Copy dispatches with the modifiers from the button press", () => {

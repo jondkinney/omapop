@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check that the popup reports its bar rectangle again after the bar grows.
+"""Check that Close and Copy stay anchored when the bar grows.
 
 The compositor-side hit test is armed with the rectangle the popup reports. A
 dynamic extension adds its button a moment after the bar is shown; if the
@@ -19,21 +19,38 @@ import subprocess
 import tempfile
 
 SHELL = '''import QtQuick
+import QtTest
 import Quickshell
 ShellRoot {
     id: testRoot
     property var pop: null
     property var reports: []
     property string first: ""
+    property var initialCenters: []
+    property int dismissals: 0
+    property int actions: 0
+    TestCase { id: test; when: false }
     function rect() {
         var r = pop.cardRect()
         return [Math.round(pop.margins.left + r.x), Math.round(pop.margins.top + r.y), Math.round(r.w), Math.round(r.h)].join(" ")
     }
     function buttons(count) {
-        var list = []
-        for (var i = 0; i < count; i++)
+        var list = [{ title: "Copy", showAs: "text", textLabel: "Copy" }]
+        for (var i = 1; i < count; i++)
             list.push({ id: "button" + i, title: "Button " + i, glyph: "\\u{F0349}" })
         return list
+    }
+    function centers() {
+        var close = test.findChild(pop.contentItem, "closeMenu")
+        var row = close.parent
+        var card = row.parent.parent
+        function center(button) {
+            return pop.margins.left + pop.cardRect().x + button.mapToItem(card, button.width / 2, 0).x
+        }
+        for (var button of row.children)
+            if (button.index === 0)
+                return [center(close), center(button)]
+        return []
     }
     function finish(report) {
         console.log("OMAPOP_ARMING " + JSON.stringify(report))
@@ -47,7 +64,9 @@ ShellRoot {
         if (!pop)
             return finish({ error: "could not create the popup" })
         pop.geometryReady.connect(function () { testRoot.reports.push(testRoot.rect()) })
-        pop.present(Quickshell.screens[0], 600, 400, true, buttons(6), false, -1)
+        pop.dismissRequested.connect(function () { testRoot.dismissals++ })
+        pop.buttonClicked.connect(function () { testRoot.actions++ })
+        pop.present(Quickshell.screens[0], 600, 400, true, buttons(6), false, 0)
         grow.start()
     }
     // The late button: the same bar presented again with one more, as soon
@@ -58,15 +77,28 @@ ShellRoot {
         interval: 80
         onTriggered: {
             testRoot.first = testRoot.rect()
-            testRoot.pop.present(Quickshell.screens[0], 600, 400, true, testRoot.buttons(7), false, -1)
+            testRoot.initialCenters = testRoot.centers()
+            testRoot.pop.present(Quickshell.screens[0], 600, 400, true, testRoot.buttons(7), false, 0)
             settle.start()
         }
     }
     Timer {
         id: settle
         interval: 600
-        onTriggered: testRoot.finish({ first: testRoot.first, final: testRoot.rect(),
-            reported: testRoot.reports.length ? testRoot.reports[testRoot.reports.length - 1] : "" })
+        onTriggered: {
+            var close = test.findChild(testRoot.pop.contentItem, "closeMenu")
+            if (!close || !close.visible || testRoot.pop.buttons.length !== 7)
+                return testRoot.finish({ error: "Expected seven actions and a separate close button" })
+            testRoot.pop.hoveredTitle = "An extension name longer than the entire row of actions"
+            var hovered = testRoot.centers()
+            testRoot.pop.hoveredTitle = ""
+            test.mouseClick(close)
+            if (testRoot.dismissals !== 1 || testRoot.actions)
+                return testRoot.finish({ error: "Close must dismiss once without running an action" })
+            testRoot.finish({ first: testRoot.first, final: testRoot.rect(),
+                before: testRoot.initialCenters, after: testRoot.centers(), hovered: hovered,
+                reported: testRoot.reports.length ? testRoot.reports[testRoot.reports.length - 1] : "" })
+        }
     }
 }
 '''
@@ -107,6 +139,10 @@ def main():
         return 1
     if report['reported'] != report['final']:
         print('The last rectangle reported (%s) is not where the bar ended up (%s)' % (report['reported'], report['final']))
+        return 1
+    if (len(report['before']) != 2 or not report['before'] == report['after'] == report['hovered']
+            or report['after'][0] >= report['after'][1] or abs(report['after'][1] - 600) > 0.5):
+        print('Close must stay left of Copy and Copy must stay over the selection')
         return 1
     return 0
 

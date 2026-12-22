@@ -97,6 +97,7 @@ TestCase {
         page.finishEditing()
         compare(fakeService.writes.length, 0)
         compare(findChild(page, "setting_hideDistance_number").field.value, 220)
+        compare(findChild(page, "setting_escapeSeconds_number").field.value, 2)
         compare(findChild(page, "setting_maxSelectionKiB_number").field.value, 256)
     }
 

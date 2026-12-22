@@ -1,4 +1,4 @@
-local ENGINE_VERSION = 5
+local ENGINE_VERSION = 6
 local BIND_KEYS = { "mouse:272", "mouse:273", "mouse:274", "mouse_up", "mouse_down" }
 
 local previous = rawget(_G, "__omapop")
@@ -20,8 +20,7 @@ if type(previous) == "table" and type(previous.configure) == "function" then
     pcall(hl.unbind, previous.cfg.shortcut)
   end
   if previous.key_handle then pcall(function() previous.key_handle:remove() end) end
-  previous.generation = (previous.generation or 0) + 1
-  previous.armed = false
+  previous.disarm()
   previous.press = nil
 end
 
@@ -33,7 +32,7 @@ end
 -- a `custom>>omapop|...` event on Hyprland's event socket, which the Omarchy
 -- shell already listens to, so no process is spawned per click.
 --
--- The binds are non-consuming: every button event still reaches the app.
+-- The mouse binds are non-consuming: every button event still reaches the app.
 -- Installed by Service.qml through `hyprctl eval`; a Hyprland config reload
 -- wipes this state and the service installs it again.
 
@@ -45,7 +44,7 @@ local E = {
   rect = nil,
   press = nil,
   press_serial = 0,
-  last_key_ms = 0,
+  capture_escape = false,
   cfg = { far = 220, long_press = false, shortcut = "" },
 }
 _G.__omapop = E
@@ -165,7 +164,38 @@ local function rect_distance(x, y)
   return math.sqrt(dx * dx + dy * dy)
 end
 
+local function on_escape()
+  E.disarm()
+  -- The shell might have closed or crashed before disarm reached us.
+  for _, layer in ipairs(hl.get_layers({ namespace = "omapop" })) do
+    if layer.mapped and layer.namespace == "omapop" then
+      emit("key", { 9 }) -- XKB Escape
+      return
+    end
+  end
+  return { pass_event = true }
+end
+
+-- Never unbind Escape by name: another plugin can watch the same key.
+-- Reuse one private bind, disabled between popups. Older Hyprland versions
+-- cannot safely call set_enabled on an expired handle.
+local escape_bind
+local function set_escape(enabled)
+  if escape_bind and tostring(escape_bind) == "HL.Keybind(expired)" then
+    escape_bind = nil
+  end
+  if escape_bind then
+    escape_bind:set_enabled(enabled)
+  elseif enabled then
+    escape_bind = hl.bind("Escape", on_escape, {
+      auto_consuming = true, description = "Omapop: close the selection bar"
+    })
+  end
+  E.capture_escape = enabled and escape_bind ~= nil
+end
+
 function E.disarm()
+  set_escape(false)
   E.armed = false
   E.rect = nil
   E.generation = E.generation + 1
@@ -174,11 +204,18 @@ end
 -- Called by the shell once the bar is on screen, with the bar's rectangle in
 -- global logical coordinates. From then on key presses and a pointer that
 -- wanders off are reported until something dismisses the bar.
-function E.arm(x, y, w, h)
+function E.arm(x, y, w, h, escape_ms)
   E.rect = { x = num(x, 0), y = num(y, 0), w = num(w, 0), h = num(h, 0) }
   E.armed = true
   E.generation = E.generation + 1
   local generation = E.generation
+  local remaining = math.min(10000, num(escape_ms, 0))
+  if remaining > 0 then
+    hl.timer(function()
+      if E.generation == generation then set_escape(false) end
+    end, { timeout = remaining, type = "oneshot" })
+  end
+  set_escape(remaining > 0)
   local started = os.time()
   local function tick()
     if not E.armed or E.generation ~= generation then return end
@@ -287,14 +324,22 @@ local modifier_codes = {
   [42] = true, [54] = true, [29] = true, [97] = true, [56] = true, [100] = true, [125] = true, [126] = true, [58] = true,
   [50] = true, [62] = true, [37] = true, [105] = true, [64] = true, [108] = true, [133] = true, [134] = true, [66] = true,
 }
-local ok_key, key_handle = pcall(hl.on, "input.keyboard.key", function(keycode, time_ms, state)
+local ok_key, key_handle = pcall(hl.on, "input.keyboard.key", function(keycode, _, state)
   if not E.armed or state ~= 1 then return end
   if modifier_codes[keycode] then return end
-  local t = tonumber(time_ms) or 0
-  if t - E.last_key_ms < 150 and t >= E.last_key_ms then return end
-  E.last_key_ms = t
-  E.disarm()
-  emit("key", { keycode })
+  -- Hyprland reports the raw key before matching keysyms. Give the Escape
+  -- bind a chance to consume it first, including on remapped keyboards.
+  local generation = E.generation
+  local function dismiss()
+    if generation ~= E.generation then return end
+    E.disarm()
+    emit("key", { keycode })
+  end
+  if E.capture_escape then
+    hl.timer(dismiss, { timeout = 1, type = "oneshot" })
+  else
+    dismiss()
+  end
 end)
 if ok_key and key_handle then
   E.handles[#E.handles + 1] = key_handle
