@@ -1554,7 +1554,10 @@ Item {
             warn("refusing to open URL with scheme: " + u.slice(0, 40))
             return
         }
-        spawn({ command: ["/usr/bin/xdg-open", u], limit: 4096, deadline: 15000 }, function (result) {
+        // URL handlers such as mclovin need OMARCHY_PATH to reach their
+        // running service via omarchy-shell and apply the user's routing rules.
+        var env = Object.assign({}, childEnv, { OMARCHY_PATH: Quickshell.env("OMARCHY_PATH") || "/usr/share/omarchy" })
+        spawn({ command: ["/usr/bin/xdg-open", u], env: env, limit: 4096, deadline: 15000 }, function (result) {
             if (!result.ok && !result.timedOut)
                 log("xdg-open exited " + result.code)
         })
