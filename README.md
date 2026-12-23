@@ -71,6 +71,8 @@ reloads its configuration (`hyprctl reload`), or immediately with
   behaviour (Alt on Search means an exact-phrase search, Alt on Open Link
   copies the links instead of opening them, Shift on the bundled Uppercase
   makes lowercase).
+- **Search and Open Link** use your system URL handler. If you use a browser
+  router such as mclovin, its rules also apply to Omapop searches.
 - **Long-press** is off by default. Enable **Show on long press** in Settings,
   then hold the left button for half a second without moving to show the bar
   with no selection, for example to Paste. Changes take effect without restarting
@@ -468,9 +470,9 @@ processes. The boundaries, and the contract at each:
   The package is staged as 0600 files in a 0700 directory and published by
   `rename`, so a half-written extension is never scanned.
 - **Every child process** has a fixed argv with an absolute executable, a
-  private environment (only what is needed to reach the compositor and the
-  display), a retained-output limit and a deadline; output is drained while the
-  child runs and the child is killed at the limit. Limits count UTF-8 bytes,
+  private environment, a retained-output limit and a deadline. URL handlers
+  also receive `OMARCHY_PATH` so they can contact the shell. Output is drained
+  while the child runs and the child is killed at the limit. Limits count UTF-8 bytes,
   including line delimiters, before buffering or dispatching protocol lines;
   an unterminated line cannot bypass them. Stderr is separately limited to
   16 KiB. Extension shell scripts get

@@ -34,13 +34,22 @@ const selections = JSON.parse(parsed.stdout);
 const actions = vm.createContext({});
 vm.runInContext(readFileSync(new URL('../Actions.js', import.meta.url), 'utf8').replace(/^\.pragma library\s*/, ''), actions);
 const source = readFileSync(new URL('../Service.qml', import.meta.url), 'utf8');
-const wanted = new Set(['stringList', 'buildInput', 'builtinButtons', 'runBuiltin']);
+const wanted = new Set(['stringList', 'buildInput', 'builtinButtons', 'runBuiltin', 'openUrl']);
 const functions = [...source.matchAll(/^    function (\w+)\([^]*?^    \}/gm)]
   .filter(match => wanted.has(match[1])).map(match => match[0]).join('\n');
 const opened = [], copied = [];
+const childEnv = Object.freeze({ PATH: '/usr/bin:/bin', WAYLAND_DISPLAY: 'wayland-test' });
+let omarchyPath = '/custom/omarchy';
 const service = vm.createContext({
   Actions: actions, builtinGlyphs: {}, searchTemplate: actions.SEARCH_ENGINES.google,
-  openUrl: url => opened.push(url), copyText: text => copied.push(text), hidePopup() {},
+  childEnv, Quickshell: { env: key => key === 'OMARCHY_PATH' ? omarchyPath : undefined },
+  spawn({ command, env }) {
+    assert.deepEqual({ ...env }, { ...childEnv, OMARCHY_PATH: omarchyPath ?? '/usr/share/omarchy' });
+    assert.equal(command[0], '/usr/bin/xdg-open');
+    assert.equal(command.length, 2);
+    opened.push(command[1]);
+  },
+  copyText: text => copied.push(text), hidePopup() {},
 });
 vm.runInContext(functions, service);
 for (const [index, [text, expectedButtons, expectedUrls]] of cases.entries()) {
@@ -66,4 +75,9 @@ for (const [index, [text, expectedButtons, expectedUrls]] of cases.entries()) {
     assert.equal(new URL(opened[0]).searchParams.get('q'), text);
   }
 }
+omarchyPath = undefined;
+opened.length = 0;
+service.current = { input: { text: 'search & reuse' }, context: {} };
+service.runBuiltin({ builtin: 'search' }, {});
+assert.deepEqual(opened, ['https://www.google.com/search?q=search%20%26%20reuse']);
 console.log(`${cases.length} selection/link action cases passed`);
