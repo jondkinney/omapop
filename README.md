@@ -332,9 +332,22 @@ after: show-result
 javascript: return "Hello, " + popclip.input.text
 ```
 
-Snippets are stored as a package folder under the extensions folder and start
-disabled. Review the code, then enable the installed entry. Editing it requires
-reviewing and enabling the new content again.
+Omapop checks the package before installing it. If the snippet references a
+missing script or has no supported actions, the popup explains the problem
+and any installed version stays in place. These checks do not run the code.
+Review it before enabling the extension. New and changed snippets start disabled.
+
+### Community extensions
+
+[Inline Translate](https://github.com/xvusrmqj/omapop-inline-translate) by
+[@xvusrmqj](https://github.com/xvusrmqj) shows translations beside the
+selection. Use the **clone** instructions to install the full
+`InlineTranslate.popclipext` folder, which includes `translate.sh`. This
+third-party shell script is outside Omapop’s reviewed catalog.
+
+Choose **Ollama** for local translation. The default **auto** setting can
+send selected text to Bing or Google via `translate-shell` if local translation
+fails. The extension also saves single-word lookups in a local vocabulary file.
 
 ### Writing your own
 
@@ -557,12 +570,11 @@ processes. The boundaries, and the contract at each:
 - **Display**: every `Text` showing external strings uses `Text.PlainText`
   after control and bidi characters are stripped and the length is capped.
 
-What is trusted: an installed extension is code that runs as you. It can press
-keys in the window that had the selection, read the clipboard through
-`pasteboard.text`, open URLs, and, with the `network` entitlement, talk to the
-internet. Install extensions the way you would run a script from the same
-source. Selected text never leaves the machine unless an action you click opens
-a URL, or a network-entitled extension sends it.
+Only enable extensions you trust. They can press keys in the window that had
+the selection, read the clipboard through `pasteboard.text` and open URLs.
+JavaScript extensions need the `network` entitlement to make HTTP requests
+through the runner. Shell scripts run as you and can send selected text over
+the network without that entitlement.
 
 ## Development
 
