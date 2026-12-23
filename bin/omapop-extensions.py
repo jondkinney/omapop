@@ -346,6 +346,19 @@ def icon_spec(d, ext_dir, warnings):
     return spec, path
 
 
+def script_file(ext, label, value):
+    resolved = safe_relpath(ext["dir"], cap(value, 1024)) if ext["dir"] else None
+    if resolved and os.path.isfile(resolved):
+        return resolved
+    message = "%s file missing: %s" % (label, cap(value, 120))
+    # An installed package can still offer its other actions. A snippet must
+    # bring all its own code before it can replace an installed package.
+    if ext["source"] == "snippet":
+        raise ValueError(message)
+    ext["warnings"].append(message)
+    return None
+
+
 def norm_action(raw, defaults, ext, warnings, depth=0):
     d = dict(defaults)
     d.update(norm_dict(raw))
@@ -393,9 +406,8 @@ def norm_action(raw, defaults, ext, warnings, depth=0):
         action["shellMode"] = clean_text(d.get("shell mode"), 16).lower()
         action["stdin"] = clean_text(d.get("stdin"), 64).lower()
         if "shell script file" in d:
-            resolved = safe_relpath(ext_dir, cap(d.get("shell script file"), 1024)) if ext_dir else None
-            if not resolved or not os.path.isfile(resolved):
-                warnings.append("shell script file missing: %s" % cap(d.get("shell script file"), 120))
+            resolved = script_file(ext, "shell script", d["shell script file"])
+            if not resolved:
                 action["type"] = "unsupported"
                 action["unsupportedReason"] = "shell script file missing"
             else:
@@ -409,9 +421,8 @@ def norm_action(raw, defaults, ext, warnings, depth=0):
     elif action["type"] == "javascript":
         action["language"] = clean_text(d.get("language"), 16).lower()
         if "javascript file" in d:
-            resolved = safe_relpath(ext_dir, cap(d.get("javascript file"), 1024)) if ext_dir else None
-            if not resolved or not os.path.isfile(resolved):
-                warnings.append("javascript file missing: %s" % cap(d.get("javascript file"), 120))
+            resolved = script_file(ext, "javascript", d["javascript file"])
+            if not resolved:
                 action["type"] = "unsupported"
                 action["unsupportedReason"] = "javascript file missing"
             else:
@@ -488,11 +499,7 @@ def build_extension(config, ext_dir, source, config_file, warnings):
                 ext["options"].append(opt)
     module = c.get("module")
     if isinstance(module, str) and module and ext_dir:
-        resolved = safe_relpath(ext_dir, cap(module, 1024))
-        if resolved and os.path.isfile(resolved):
-            ext["module"] = resolved
-        else:
-            warnings.append("module file missing: %s" % cap(module, 120))
+        ext["module"] = script_file(ext, "module", module)
     elif module is True and config_file and config_file.endswith((".js", ".ts")):
         ext["module"] = config_file
     elif config_file and config_file.endswith((".js", ".ts")) and module is not False:
@@ -617,16 +624,63 @@ def parse_snippet(text):
     return config, body, kind
 
 
+def validate_staged_snippet(staging, identifier):
+    """Check the files the scanner will see without executing any snippet code."""
+    ext = load_package(staging, "snippet", [])
+    if not ext["usable"]:
+        raise ValueError(ext["platformNote"])
+
+    def check_actions(actions):
+        found = False
+        for action in actions:
+            if action.get("separator"):
+                continue
+            if "submenu" in action:
+                check_actions(action["submenu"])
+            elif action["type"] == "url" and not action["url"].strip():
+                raise ValueError("empty URL")
+            elif action["type"] == "key" and not any(key.strip() for key in action["keyCombos"]):
+                raise ValueError("empty key combo")
+            elif action["type"] == "shell" and not action.get("shellScriptFile"):
+                if not action["interpreter"].strip():
+                    raise ValueError("shell script has no interpreter")
+                if not action["shellScript"].strip():
+                    raise ValueError("empty shell script")
+            elif action["type"] == "javascript" and not action.get("javascriptFile"):
+                if not action["javascript"].strip():
+                    raise ValueError("empty JavaScript action")
+            elif action["type"] == "none":
+                raise ValueError("action has no behaviour")
+            found = True
+        if not found:
+            raise ValueError("snippet has no actions")
+
+    # A module can provide its actions dynamically at runtime.
+    if ext["actions"] or not ext["module"]:
+        check_actions(ext["actions"])
+    # A different package under a reviewed ID would be blocked on the next scan.
+    for entry in catalog.load_catalog()["extensions"]:
+        if entry["id"] == identifier:
+            catalog.verify_tree(os.path.realpath(staging), entry)
+            break
+
+
 def snippet_to_package(config, body, kind, dest_root):
     c = norm_dict(config)
     name = localized(c.get("name"), 128)
     if not name:
         raise ValueError("snippet has no name")
-    identifier = clean_text(c.get("identifier"), 128) or name
-    safe = re.sub(r"[^A-Za-z0-9 ._()+-]", "", identifier)[:64].strip() or "Extension"
+    identifier = clean_text(c.get("identifier"), 128)
+    safe = re.sub(r"[^A-Za-z0-9 ._()+-]", "", identifier or name)[:64].strip() or "Extension"
+    # Without an explicit ID the scanner uses the final folder's stem.
+    identifier = identifier or safe
+    if safe.startswith((".", "_")):
+        raise ValueError("snippet would create a hidden extension")
     pkg = os.path.join(dest_root, safe + ".popclipext")
     files = {}
     if body is not None:
+        if not body.strip():
+            raise ValueError("empty script body")
         if kind == "applescript":
             raise ValueError("AppleScript snippets are macOS-only")
         if kind == "shell":
@@ -666,15 +720,20 @@ def snippet_to_package(config, body, kind, dest_root):
         if "__executable__" in files:
             os.chmod(os.path.join(staging, files["__executable__"]), 0o700)
         os.chmod(staging, 0o700)
+        validate_staged_snippet(staging, identifier)
         if os.path.lexists(pkg):
             if os.path.islink(pkg) or not os.path.isdir(pkg):
                 raise ValueError("destination exists and is not a directory")
             backup = tempfile.mkdtemp(prefix=".omapop-replaced-", dir=dest_root)
-            os.rename(pkg, os.path.join(backup, "old"))
+            old = os.path.join(backup, "old")
+            os.rename(pkg, old)
             try:
                 os.rename(staging, pkg)
-            finally:
-                _rmtree_bounded(backup)
+            except OSError:
+                os.rename(old, pkg)
+                os.rmdir(backup)
+                raise
+            _rmtree_bounded(backup)
         else:
             os.rename(staging, pkg)
     except Exception:

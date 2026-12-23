@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
@@ -528,6 +529,82 @@ class CliTests(unittest.TestCase):
         hello = next(e for e in out["extensions"] if e["identifier"] == "Hello Snippet")
         self.assertFalse(hello["enabled"])
         self.assertEqual(hello["optionValues"], {"a": "b"})
+
+    def test_broken_snippet_keeps_working_install_and_approval(self):
+        header = "#popclip\nname: Translator\nidentifier: test.translate\ninterpreter: bash\n"
+        script = "shell script: echo hello\n"
+        install = ("install-snippet", "--dest", self.user)
+        scan = ("scan", "--settings", self.settings, "--user", self.user)
+        self.assertEqual(self.run_helper(*install, stdin=header + script)[0], 0)
+        digest = self.run_helper(*scan)[1]["extensions"][0]["contentSha256"]
+        self.run_helper("write-settings", "--settings", self.settings,
+                        stdin=json.dumps({"enabled": {"test.translate": digest}}))
+
+        # The snippet in #6 supplies inline code and references an absent file.
+        code, out = self.run_helper(*install, stdin=header + "shell script file: translate.sh\n" + script)
+        self.assertNotEqual(code, 0)
+        self.assertIn("translate.sh", out["error"])
+        ext = self.run_helper(*scan)[1]["extensions"][0]
+        self.assertEqual(ext["contentSha256"], digest)
+        self.assertTrue(ext["enabled"])
+        self.assertEqual(os.listdir(self.user), ["test.translate.popclipext"])
+
+        self.assertEqual(self.run_helper(*install, stdin=header + "shell script: echo updated\n")[0], 0)
+        updated = self.run_helper(*scan)[1]["extensions"][0]
+        self.assertTrue(updated["usable"])
+        self.assertNotEqual(updated["contentSha256"], digest)
+        self.assertFalse(updated["enabled"])
+
+    def test_invalid_snippets_never_publish_a_package(self):
+        for body, reason in [
+            ("shell script file: missing.sh", "missing.sh"),
+            ("actions: [{url: 'https://example.org'}, {submenu: [{javascript file: gone.js}]}]", "gone.js"),
+            ("module: missing.ts", "missing.ts"),
+            ("actions: []", "no actions"),
+            ("submenu: [{separator: true}]", "no actions"),
+            ("url: ''", "empty URL"),
+            ("key combos: []", "empty key combo"),
+            ("javascript: ' '", "empty JavaScript"),
+            ("identifier: _hidden\nurl: https://example.org", "hidden"),
+            ("shell script: echo hello", "interpreter"),
+            ("applescript: beep", "macOS"),
+            ("identifier: com.pilotmoon.popclip.extension.alphagram\nurl: https://example.org", "reviewed"),
+        ]:
+            with self.subTest(body=body):
+                code, out = self.run_helper("install-snippet", "--dest", self.user,
+                                            stdin="#popclip\nname: Invalid\n" + body + "\n")
+                self.assertNotEqual(code, 0)
+                self.assertIn(reason, out["error"])
+                self.assertEqual(os.listdir(self.user), [])
+
+    def test_staged_snippets_allow_generated_files_and_mixed_platforms(self):
+        for snippet in [
+            "# #popclip\n# name: Shell\n# interpreter: bash\necho hello\n",
+            "// #popclip\n// name: JavaScript\nreturn 'hello'\n",
+            "// #popclip\n// name: Module\nexport const actions = []\n",
+            "#popclip\nname: Mixed\nactions: [{applescript: beep}, {url: 'https://example.org'}]\n",
+        ]:
+            code, out = self.run_helper("install-snippet", "--dest", self.user, stdin=snippet)
+            self.assertEqual(code, 0, out)
+        installed = self.run_helper("scan", "--settings", self.settings, "--user", self.user)[1]["extensions"]
+        self.assertEqual(len(installed), 4)
+        self.assertTrue(all(e["usable"] and not e["enabled"] for e in installed))
+
+    def test_publish_failure_restores_previous_snippet(self):
+        config = {"name": "Keep", "url": "https://original.example"}
+        pkg = extensions.snippet_to_package(config, None, None, self.user)["dir"]
+        rename = os.rename
+
+        def fail_publish(src, dest):
+            if dest == pkg and os.path.basename(src).startswith(".omapop-install-"):
+                raise OSError("publish failed")
+            rename(src, dest)
+
+        with mock.patch.object(extensions.os, "rename", side_effect=fail_publish):
+            with self.assertRaisesRegex(OSError, "publish failed"):
+                extensions.snippet_to_package(dict(config, url="https://updated.example"), None, None, self.user)
+        self.assertEqual(os.listdir(self.user), ["Keep.popclipext"])
+        self.assertEqual(extensions.load_package(pkg, "user", [])["actions"][0]["url"], config["url"])
 
     def test_oversized_and_malformed_inputs(self):
         code, out = self.run_helper("install-snippet", "--dest", self.user, stdin="#popclip\nname: x\n" + "a" * 6000)
