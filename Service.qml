@@ -555,7 +555,9 @@ Item {
         w.timer.destroy()
         w.done({
             editable: msg.editable === true ? true : msg.editable === false ? false : undefined,
-            selection: msg.selection === true ? true : msg.selection === false ? false : undefined
+            selection: msg.selection === true ? true : msg.selection === false ? false : undefined,
+            docUrl: typeof msg.docUrl === "string" ? msg.docUrl.slice(0, 1024) : "",
+            docTitle: typeof msg.docTitle === "string" ? msg.docTitle.slice(0, 256) : ""
         })
     }
 
@@ -905,6 +907,12 @@ Item {
             }
             var input = buildInput(r.text, r.parsed)
             var context = buildContext(ctx, r.parsed, join.probe ? join.probe.editable : undefined, kind)
+            // Source URL and title of the focused web document, when the
+            // Chromium-family accessibility probe reported an http(s) page.
+            if (join.probe && typeof join.probe.docUrl === "string" && /^https?:\/\//i.test(join.probe.docUrl)) {
+                context.browserUrl = join.probe.docUrl
+                context.browserTitle = typeof join.probe.docTitle === "string" ? join.probe.docTitle : ""
+            }
             present(ctx, input, context, kind)
         }
         queryContext(ctx, function (probe) {
@@ -1894,7 +1902,9 @@ Item {
             },
             context: {
                 hasFormatting: false, canPaste: !!context.canPaste, canCopy: true, canCut: !!context.canCut,
-                browserUrl: "", browserTitle: "", appName: context.appName, appIdentifier: context.appIdentifier
+                browserUrl: typeof context.browserUrl === "string" ? context.browserUrl : "",
+                browserTitle: typeof context.browserTitle === "string" ? context.browserTitle : "",
+                appName: context.appName, appIdentifier: context.appIdentifier
             },
             modifiers: mods ? { shift: mods.shift, control: mods.control, option: mods.option, command: mods.command } : {},
             options: button ? button.options : optionValues(ext),
