@@ -362,7 +362,80 @@ def selection_at_point(path, x, y, deadline, coordinates=None, node_points=None)
 
 
 def unknown(on_bus=False):
-    return {"onBus": on_bus, "editable": None, "selection": None, "role": "", "multiline": False, "app": ""}
+    return {"onBus": on_bus, "editable": None, "selection": None, "role": "", "multiline": False, "app": "",
+            "docUrl": "", "docTitle": ""}
+
+
+DOC_URL_LIMIT = 1024
+DOC_TITLE_LIMIT = 256
+
+
+def document_metadata(node, window, deadline):
+    """URL and title of the web document containing `node`, or ("", "").
+
+    Only document metadata is read (Document attributes Title/URI), never page
+    text. Non-browser apps and toolkits without the Document interface yield
+    empty strings.
+    """
+    document = None
+    current = node
+    for _ in range(25):
+        if current is None or time.monotonic() >= deadline:
+            break
+        try:
+            if current.get_role_name() == "document web":
+                document = current
+                break
+        except Exception:  # noqa: BLE001
+            break
+        try:
+            current = current.get_parent()
+        except Exception:  # noqa: BLE001
+            break
+    if document is None and window is not None:
+        # Focus can sit in browser chrome while a page is still displayed.
+        # Look for a showing document web node, bounded like walk().
+        budget = [80]
+        stack = [window]
+        while stack and budget[0] > 0 and time.monotonic() < deadline:
+            item = stack.pop()
+            budget[0] -= 1
+            try:
+                if item.get_role_name() == "document web":
+                    if item.get_state_set().contains(Atspi.StateType.SHOWING):
+                        document = item
+                        break
+                    continue
+                if not item.get_state_set().contains(Atspi.StateType.SHOWING):
+                    continue
+                count = min(item.get_child_count(), 100)
+            except Exception:  # noqa: BLE001
+                continue
+            for i in range(count):
+                if time.monotonic() >= deadline or budget[0] <= 0:
+                    break
+                try:
+                    child = item.get_child_at_index(i)
+                except Exception:  # noqa: BLE001
+                    continue
+                if child is not None:
+                    stack.append(child)
+    if document is None:
+        return "", ""
+    try:
+        document_iface = getattr(Atspi, "Document", None)
+        if document_iface is None:
+            return "", ""
+        attrs = document_iface.get_document_attributes(document)
+        if attrs is None or not hasattr(attrs, "get"):
+            return "", ""
+        url = attrs.get("URI") or ""
+        title = attrs.get("Title") or ""
+        if not isinstance(url, str) or not isinstance(title, str):
+            return "", ""
+        return url[:DOC_URL_LIMIT], title[:DOC_TITLE_LIMIT]
+    except Exception:  # noqa: BLE001
+        return "", ""
 
 
 def describe(pid, point=None, origin=None, scale=1):
@@ -383,15 +456,26 @@ def describe(pid, point=None, origin=None, scale=1):
             editable = False
         app = ""
         chromium_scale = 1
+        chromium = False
         slack = False
         try:
             a = node.get_application()
             app = (a.get_name() or "")[:64] if a else ""
             if a and (a.get_toolkit_name() or "")[:64].lower() == "chromium":
+                chromium = True
                 chromium_scale = scale
                 slack = app.lower() == "slack"
         except Exception:  # noqa: BLE001
             pass
+        # Document metadata (URL/title only) for Chromium-family browsers;
+        # empty for terminals, editors and anything else on the bus.
+        doc_url, doc_title = "", ""
+        if chromium:
+            try:
+                if time.monotonic() < deadline:
+                    doc_url, doc_title = document_metadata(node, window, deadline)
+            except Exception:  # noqa: BLE001
+                pass
         selection = None
         if point is not None:
             if chromium_scale != 1 and origin is None:
@@ -412,7 +496,8 @@ def describe(pid, point=None, origin=None, scale=1):
                     selection = selection_at_point(path, *point, deadline, coordinates, node_points)
                 except Exception:  # noqa: BLE001 - selection support is independent of editability
                     selection = None
-        return {"onBus": True, "editable": editable, "selection": selection, "role": role[:32], "multiline": st.contains(Atspi.StateType.MULTI_LINE), "app": app}
+        return {"onBus": True, "editable": editable, "selection": selection, "role": role[:32], "multiline": st.contains(Atspi.StateType.MULTI_LINE), "app": app,
+                "docUrl": doc_url, "docTitle": doc_title}
     except Exception:  # noqa: BLE001
         return unknown(on_bus)
 
