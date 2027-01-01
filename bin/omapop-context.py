@@ -361,6 +361,21 @@ def selection_at_point(path, x, y, deadline, coordinates=None, node_points=None)
     return None if unmapped_selection else empty
 
 
+EMPTY_HIT_ROLES = ("panel", "section", "document web", "list")
+
+
+def unusable_hit_path(path, focused):
+    """Whether a Chromium hit test ended at an empty container, not content.
+
+    Electron apps such as Obsidian answer frame hit-testing with a childless
+    full-window panel (or section/document web/list container). The focused
+    editor node then never joins the path, so the path proves nothing about
+    the widget under the pointer.
+    """
+    return (bool(path) and focused not in path and path[-1].get_child_count() == 0
+            and path[-1].get_role_name() in EMPTY_HIT_ROLES)
+
+
 def unknown(on_bus=False):
     return {"onBus": on_bus, "editable": None, "selection": None, "role": "", "multiline": False, "app": ""}
 
@@ -383,15 +398,18 @@ def describe(pid, point=None, origin=None, scale=1):
             editable = False
         app = ""
         chromium_scale = 1
+        chromium = False
         slack = False
         try:
             a = node.get_application()
             app = (a.get_name() or "")[:64] if a else ""
             if a and (a.get_toolkit_name() or "")[:64].lower() == "chromium":
+                chromium = True
                 chromium_scale = scale
                 slack = app.lower() == "slack"
         except Exception:  # noqa: BLE001
             pass
+        focus_editable = editable
         selection = None
         if point is not None:
             if chromium_scale != 1 and origin is None:
@@ -412,6 +430,14 @@ def describe(pid, point=None, origin=None, scale=1):
                     selection = selection_at_point(path, *point, deadline, coordinates, node_points)
                 except Exception:  # noqa: BLE001 - selection support is independent of editability
                     selection = None
+            # Chromium/Electron can dead-end the frame hit test at an empty
+            # container (Obsidian: a childless full-window panel), so the
+            # focused editor never joins the path. For an editable focused
+            # node keep it editable and leave PRIMARY evidence undecided;
+            # read-only focus keeps the old verdict.
+            if chromium and focus_editable and path and unusable_hit_path(path, node):
+                editable = True
+                selection = None
         return {"onBus": True, "editable": editable, "selection": selection, "role": role[:32], "multiline": st.contains(Atspi.StateType.MULTI_LINE), "app": app}
     except Exception:  # noqa: BLE001
         return unknown(on_bus)

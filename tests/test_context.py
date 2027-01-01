@@ -319,6 +319,33 @@ class ContextTests(unittest.TestCase):
                 self.assertIs(context.describe(123, (320, 240), (0, 0), 2)["selection"], False)
                 content.get_accessible_at_point.assert_not_called()
 
+    def electron_tree(self):
+        # Electron (Obsidian) answers frame hit-tests with a childless
+        # full-window panel; the focused web editor never joins the path.
+        editor = Node(role="entry", states=("FOCUSED", "EDITABLE"), bounds=(0, 0, 600, 500), text=Text())
+        editor.get_application = lambda: SimpleNamespace(get_name=lambda: "electron", get_toolkit_name=lambda: "Chromium")
+        overlay = Node(role="panel", bounds=(0, 0, 600, 600), text=Text())
+        window = Node(role="frame", states=("ACTIVE",), bounds=(0, 0, 600, 600), children=(overlay,), text=Text())
+        window.get_accessible_at_point = lambda *_: overlay
+        editor.parent = window
+        self.focus_mock.return_value = (editor, True)
+        return window, editor, overlay
+
+    def test_electron_empty_overlay_keeps_focused_editor_editable_with_unknown_selection(self):
+        window, editor, overlay = self.electron_tree()
+        result = context.describe(123, (300, 300), (12, 38), 1.25)
+        self.assertIs(result["editable"], True)
+        self.assertIsNone(result["selection"])
+        self.assertEqual(result["role"], "entry")
+        self.assertEqual(result["app"], "electron")
+
+    def test_electron_empty_overlay_does_not_authorize_a_read_only_focus(self):
+        window, editor, overlay = self.electron_tree()
+        editor.states.remove("EDITABLE")
+        result = context.describe(123, (300, 300), (12, 38), 1.25)
+        self.assertIs(result["editable"], False)
+        self.assertIs(result["selection"], False)
+
     def test_other_toolkits_keep_logical_coordinates_on_scaled_monitors(self):
         self.field.get_application = lambda: SimpleNamespace(get_name=lambda: "GTK app", get_toolkit_name=lambda: "gtk")
         with patch.object(self.window, "get_accessible_at_point", wraps=self.window.get_accessible_at_point) as hit:
